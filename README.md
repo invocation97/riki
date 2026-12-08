@@ -1,34 +1,114 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Riki
 
-## About Laravel
+Riki is a self-hosted, open-source wiki for your team's secrets. Organize credentials, API keys, and runbooks into nested folders of Markdown pages, keep every secret encrypted at rest, and control who can see what with role-based access.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+Your team runs it on its own infrastructure, so your secrets never leave servers you control.
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+> [!WARNING]
+> Riki is in early development and isn't ready to store production secrets yet. Authentication is in place; folders, pages, and secrets are being built now. See [the roadmap](#roadmap).
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Features
 
-## Learning Laravel
+- **Secrets encrypted at rest.** Secret values are encrypted with AES-256 before they reach the database, and they never appear in page HTML: the browser fetches a value only when someone clicks to reveal it.
+- **Mandatory two-factor authentication.** Every account must set up an authenticator app (TOTP) before it can see anything. Codes can't be reused, and single-use recovery codes cover a lost phone.
+- **Role-based access.** Administrators manage users and invitations. Everyone else gets `reader`, `editor`, or `manager` access to folders, and access carries down to everything inside them.
+- **Nested folders and Markdown pages.** Organize secrets the way your team thinks about its systems, with secrets embedded right in the documentation that explains them.
+- **Built for self-hosting.** A single binary plus PostgreSQL, with no external services required.
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+## Security model
 
-## Code of Conduct
+Riki encrypts secrets on the server using the application key (`APP_KEY`). This protects your secrets if someone obtains a copy of your database or its backups.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+It doesn't protect against someone who controls both your server and its `APP_KEY`. Riki is not end-to-end encrypted.
 
-## Security Vulnerabilities
+> [!IMPORTANT]
+> **Back up your `APP_KEY`, and store it separately from your database backups.** If you lose the key, every secret becomes permanently unreadable. If someone gets both the key and a database backup, they can read every secret.
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+Other protections:
+
+- Passwords are hashed with bcrypt and must be at least 12 characters.
+- Logins and two-factor attempts are rate-limited.
+- Sessions are encrypted and expire after 30 minutes of inactivity.
+- Browser history is encrypted, so the back button can't show pages after you log out.
+- New accounts join by invitation only. The first administrator is created through a one-time setup page that disappears once any user exists.
+
+## Getting started
+
+Riki is built with [Laravel for Rust](https://laravel.com/rust/docs) and an Inertia, React, and TypeScript frontend.
+
+### Requirements
+
+- [Rust](https://rustup.rs) 1.99 or later
+- [Node.js](https://nodejs.org) 22.18 or later
+- [Docker](https://www.docker.com), for the local PostgreSQL database
+- The Laravel CLI (optional but recommended):
+
+    ```shell
+    curl -fsSL https://laravel.com/install.sh | sh
+    ```
+
+    Without it, replace `laravel <command>` with `cargo run -- <command>` below.
+
+### Running locally
+
+```shell
+git clone https://github.com/wearepresta/riki.git
+cd riki
+
+cp .env.example .env
+laravel key:generate
+
+npm install
+docker compose up -d
+laravel migrate
+
+laravel dev
+```
+
+Open http://127.0.0.1:8000. On first run, Riki takes you to a setup page to create the administrator account, then asks you to set up two-factor authentication.
+
+`laravel dev` starts the application, a queue worker, and Vite together, and rebuilds when you change the code. The PostgreSQL container listens on `127.0.0.1:5435`, so it won't clash with another PostgreSQL on the default port.
+
+### Running the tests
+
+```shell
+cargo test                    # Rust tests (needs the database container running)
+cargo clippy --all-targets    # Rust lints
+npm run types:check           # TypeScript
+npm run check                 # Frontend lint and formatting
+```
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/models/` | Models, with their factories and policies |
+| `src/http/handlers/` | Request handlers, one module per resource |
+| `src/http/middleware/` | Middleware, such as the two-factor requirement |
+| `src/actions/` | Reusable domain logic, such as two-factor verification |
+| `src/routes/web.rs` | Routes |
+| `database/migrations/` | Database migrations |
+| `resources/js/pages/` | React pages |
+| `tests/` | Feature and model tests |
+| `docs/plan.md` | The architecture plan |
+
+## Roadmap
+
+- [x] PostgreSQL development environment
+- [x] Data model: users, invitations, folders, access grants, pages, encrypted secrets, audit log
+- [x] First-run setup, login, and logout
+- [x] Mandatory two-factor authentication with recovery codes
+- [ ] Inviting users
+- [ ] Folders, with access grants and policies
+- [ ] Pages, with a Markdown editor
+- [ ] Secrets, with reveal-on-click and an audit trail
+- [ ] Admin screens for users, access, and the audit log
+- [ ] Passkeys (WebAuthn)
+- [ ] Production Docker image and self-hosting guide
+- [ ] Key rotation command
+
+See [`docs/plan.md`](docs/plan.md) for the full design.
 
 ## License
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Riki is open-source software licensed under the [MIT license](LICENSE.md).
