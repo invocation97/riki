@@ -1,4 +1,9 @@
+import { Code } from '@astryxdesign/core/Code';
+import { Text } from '@astryxdesign/core/Text';
+import { radiusVars, spacingVars } from '@astryxdesign/core/theme/tokens.stylex';
+import { VStack } from '@astryxdesign/core/VStack';
 import { Form } from '@inertiajs/react';
+import * as stylex from '@stylexjs/stylex';
 
 import SubmitButton from '../../components/SubmitButton';
 import TextField from '../../components/TextField';
@@ -9,6 +14,20 @@ interface Props {
     secret: string;
 }
 
+const styles = stylex.create({
+    qrCode: {
+        alignSelf: 'center',
+        padding: spacingVars['--spacing-2'],
+        borderRadius: radiusVars['--radius-element'],
+        // A QR code needs a white background to scan, in dark mode too.
+        backgroundColor: 'white',
+    },
+    secret: {
+        wordBreak: 'break-all',
+        userSelect: 'all',
+    },
+});
+
 export default function TwoFactorEnrollment({ qr_code, secret }: Props) {
     return (
         <AuthLayout
@@ -18,31 +37,30 @@ export default function TwoFactorEnrollment({ qr_code, secret }: Props) {
             <img
                 src={qr_code}
                 alt="QR code for your authenticator app"
-                className="mx-auto size-48 rounded-md border border-zinc-200 bg-white p-2"
+                width={192}
+                height={192}
+                {...stylex.props(styles.qrCode)}
             />
 
-            <div className="mt-4 text-sm text-zinc-600">
-                <p>Can't scan it? Enter this key instead:</p>
-                <code className="mt-1 block rounded-md bg-zinc-100 px-3 py-2 font-mono text-xs break-all text-zinc-900 select-all">
-                    {secret}
-                </code>
-            </div>
+            <VStack gap={1}>
+                <Text color="secondary" size="sm">
+                    Can't scan it? Enter this key instead:
+                </Text>
+                <Code xstyle={styles.secret}>{secret}</Code>
+            </VStack>
 
-            <Form action="/two-factor/enroll" method="post" className="mt-6 flex flex-col gap-4">
+            <Form action="/two-factor/enroll" method="post">
                 {({ errors, processing }) => (
-                    <>
+                    <VStack gap={4}>
                         <TextField
                             label="Code"
                             name="code"
                             inputMode="numeric"
                             autoComplete="one-time-code"
-                            pattern="[0-9]{6}"
-                            maxLength={6}
-                            required
                             error={errors.code}
                         />
-                        <SubmitButton processing={processing}>Confirm</SubmitButton>
-                    </>
+                        <SubmitButton label="Confirm" processing={processing} />
+                    </VStack>
                 )}
             </Form>
         </AuthLayout>

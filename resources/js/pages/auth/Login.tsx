@@ -1,3 +1,4 @@
+import { VStack } from '@astryxdesign/core/VStack';
 import { Form } from '@inertiajs/react';
 
 import SubmitButton from '../../components/SubmitButton';
@@ -7,16 +8,15 @@ import AuthLayout from '../../layouts/AuthLayout';
 export default function Login() {
     return (
         <AuthLayout title="Log in">
-            <Form action="/login" method="post" className="flex flex-col gap-4">
+            <Form action="/login" method="post">
                 {({ errors, processing }) => (
-                    <>
+                    <VStack gap={4}>
                         <TextField
                             label="Email"
                             name="email"
                             type="email"
                             autoComplete="username"
-                            autoFocus
-                            required
+                            hasAutoFocus
                             error={errors.email}
                         />
                         <TextField
@@ -24,11 +24,10 @@ export default function Login() {
                             name="password"
                             type="password"
                             autoComplete="current-password"
-                            required
                             error={errors.password}
                         />
-                        <SubmitButton processing={processing}>Continue</SubmitButton>
-                    </>
+                        <SubmitButton label="Continue" processing={processing} />
+                    </VStack>
                 )}
             </Form>
         </AuthLayout>

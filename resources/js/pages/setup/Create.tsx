@@ -1,3 +1,4 @@
+import { VStack } from '@astryxdesign/core/VStack';
 import { Form } from '@inertiajs/react';
 
 import SubmitButton from '../../components/SubmitButton';
@@ -10,25 +11,17 @@ export default function Create() {
             title="Create the administrator"
             description="This account manages users and access. Next, you'll set up two-factor authentication."
         >
-            <Form action="/setup" method="post" className="flex flex-col gap-4">
+            <Form action="/setup" method="post">
                 {({ errors, processing }) => (
-                    <>
-                        <TextField label="Name" name="name" autoComplete="name" required error={errors.name} />
-                        <TextField
-                            label="Email"
-                            name="email"
-                            type="email"
-                            autoComplete="email"
-                            required
-                            error={errors.email}
-                        />
+                    <VStack gap={4}>
+                        <TextField label="Name" name="name" autoComplete="name" hasAutoFocus error={errors.name} />
+                        <TextField label="Email" name="email" type="email" autoComplete="email" error={errors.email} />
                         <TextField
                             label="Password"
                             name="password"
                             type="password"
                             autoComplete="new-password"
-                            minLength={12}
-                            required
+                            description="At least 12 characters."
                             error={errors.password}
                         />
                         <TextField
@@ -36,10 +29,9 @@ export default function Create() {
                             name="password_confirmation"
                             type="password"
                             autoComplete="new-password"
-                            required
                         />
-                        <SubmitButton processing={processing}>Create administrator</SubmitButton>
-                    </>
+                        <SubmitButton label="Create administrator" processing={processing} />
+                    </VStack>
                 )}
             </Form>
         </AuthLayout>

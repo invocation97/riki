@@ -1,3 +1,5 @@
+import { Button } from '@astryxdesign/core/Button';
+import { VStack } from '@astryxdesign/core/VStack';
 import { Form } from '@inertiajs/react';
 import { useState } from 'react';
 
@@ -17,17 +19,16 @@ export default function TwoFactorChallenge() {
                     : 'Enter the 6-digit code from your authenticator app.'
             }
         >
-            <Form action="/two-factor-challenge" method="post" className="flex flex-col gap-4">
+            <Form action="/two-factor-challenge" method="post">
                 {({ errors, processing }) => (
-                    <>
+                    <VStack gap={4}>
                         {usingRecoveryCode ? (
                             <TextField
                                 key="recovery_code"
                                 label="Recovery code"
                                 name="recovery_code"
                                 autoComplete="off"
-                                autoFocus
-                                required
+                                hasAutoFocus
                                 error={errors.code}
                             />
                         ) : (
@@ -37,25 +38,20 @@ export default function TwoFactorChallenge() {
                                 name="code"
                                 inputMode="numeric"
                                 autoComplete="one-time-code"
-                                pattern="[0-9]{6}"
-                                maxLength={6}
-                                autoFocus
-                                required
+                                hasAutoFocus
                                 error={errors.code}
                             />
                         )}
-                        <SubmitButton processing={processing}>Log in</SubmitButton>
-                    </>
+                        <SubmitButton label="Log in" processing={processing} />
+                    </VStack>
                 )}
             </Form>
 
-            <button
-                type="button"
+            <Button
+                variant="ghost"
+                label={usingRecoveryCode ? 'Use an authenticator code instead' : 'Use a recovery code instead'}
                 onClick={() => setUsingRecoveryCode(!usingRecoveryCode)}
-                className="mt-6 text-sm text-zinc-600 underline underline-offset-4 hover:text-zinc-900"
-            >
-                {usingRecoveryCode ? 'Use an authenticator code instead' : 'Use a recovery code instead'}
-            </button>
+            />
         </AuthLayout>
     );
 }

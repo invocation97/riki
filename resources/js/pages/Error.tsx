@@ -1,3 +1,8 @@
+import { Center } from '@astryxdesign/core/Center';
+import { Divider } from '@astryxdesign/core/Divider';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
+
 interface Props {
     error: {
         status: number;
@@ -7,15 +12,16 @@ interface Props {
 
 export default function Error({ error }: Props) {
     return (
-        <>
-            <div className="flex min-h-screen items-center justify-center bg-white px-6 text-[#1b1b18]">
-                <main className="flex items-center gap-4 text-[#706f6c]">
-                    <span className="border-r border-[#1b1b18]/10 pr-4 text-lg font-medium text-[#1b1b18]">
-                        {error.status}
-                    </span>
-                    <p className="text-sm">{error.message}</p>
-                </main>
-            </div>
-        </>
+        <Center role="main" padding={6} minHeight="100vh">
+            <HStack gap={4} vAlign="center">
+                <Text size="lg" weight="medium">
+                    {error.status}
+                </Text>
+                <Divider orientation="vertical" />
+                <Text color="secondary" size="sm">
+                    {error.message}
+                </Text>
+            </HStack>
+        </Center>
     );
 }

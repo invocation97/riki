@@ -1,6 +1,6 @@
 ---
 name: inertia-frontend
-description: Builds Inertia v3, React, TypeScript, and Tailwind frontend pages and forms in a Laravel for Rust application. Use when creating or editing files under resources/js/, resources/css/, resources/views/, or wiring Inertia responses and shared props.
+description: Builds Inertia v3, React, and TypeScript frontend pages and forms in a Laravel for Rust application. Use when creating or editing files under resources/js/, resources/css/, resources/views/, or wiring Inertia responses and shared props.
 ---
 
 # Inertia Frontend (React + TypeScript + Vite Plus)
@@ -13,7 +13,8 @@ Consult `<docs>/inertia.md` (via `.agents/skills/writing-laravel-rust-apps/scrip
 - `resources/js/pages/` — Page components matching `inertia::render("Posts/Index", ...)` → `resources/js/pages/Posts/Index.tsx`.
 - `resources/js/pages/Error.tsx` — Custom Inertia error page.
 - `resources/views/app.html` — Root HTML template.
-- `resources/css/app.css` — Tailwind CSS v4 entry point.
+- `resources/css/app.css` — Global CSS entry point: the Astryx reset and component styles.
+- `resources/js/astryx-themes.ts` — Generated Astryx theme module. `npx astryx theme` rewrites it at `src/astryx-themes.ts`; move it back here afterward.
 - `src/http/middleware/handle_inertia_requests.rs` — Shared props, root view, error page, and asset versioning.
 
 Put reusable components in `resources/js/components/`, layouts in `resources/js/layouts/`, and shared types in `resources/js/types/`. Keep types used by only one page in the page file.
@@ -27,13 +28,14 @@ Put reusable components in `resources/js/components/`, layouts in `resources/js/
 - The starter's `props.status` comes from session flash, such as a notice set with `Redirect::with` before Inertia middleware runs. See `inertia.md#expired-pages` in the installed docs for that pattern.
 - Return `redirect!(...)` or `Redirect::to(...)` after `POST`/`PUT`/`PATCH`/`DELETE` handlers so Inertia follows the redirect cleanly. Validation errors automatically redirect back with errors attached to the form.
 
-## React, Inertia v3 & Tailwind v4 Conventions
+## React, Inertia v3 & Styling Conventions
 
 - Type every page component's props explicitly to match the Rust `props! { ... }` payload.
 - Always use Inertia's `<Link>` component (not `<a>` tags) for internal links so navigation stays client-side.
 - Prefer Inertia's `<Form>` component from `@inertiajs/react` for form submissions (it handles CSRF, validation errors, `processing`, and resets cleanly). Use `useForm` only when you need programmatic control, and never submit raw `<form>` elements without Inertia.
 - Always handle the initial `undefined` state with a loading or skeleton state when rendering deferred props.
-- Configure Tailwind CSS v4 theme tokens in `resources/css/app.css` with `@import "tailwindcss";` and `@theme` (do not create a `tailwind.config.js`). Avoid deprecated v3 utilities (`bg-opacity-*` → `bg-blue-500/50`, `flex-shrink-*` → `shrink-*`, `flex-grow-*` → `grow-*`), prefer `gap-*` over margins for spacing between siblings, and match existing `dark:` variants if the app supports dark mode.
+- Build UI from Astryx components (load the `astryx-project` skill), not raw elements and Tailwind classes. Tailwind is not installed. For styles a component prop can't express, use `stylex.create()` with tokens from `@astryxdesign/core/theme/tokens.stylex` and pass the result through `xstyle`.
+- Astryx inputs are controlled and take their form name in `htmlName`. Use `resources/js/components/TextField.tsx` inside Inertia's `<Form>` so the value is submitted by name.
 - If SSR is enabled, keep initial server and client renders identical—pass timestamps, locale, or random values from Rust props, or initialize browser-only state inside `useEffect`.
 - If frontend changes aren't appearing or you hit a Vite manifest error, run `npm run build` (or ensure `npm run dev` is running).
 

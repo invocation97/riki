@@ -1,3 +1,9 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Divider } from '@astryxdesign/core/Divider';
+import { Heading } from '@astryxdesign/core/Heading';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
 import { Form } from '@inertiajs/react';
 
 interface Props {
@@ -6,25 +12,22 @@ interface Props {
 
 export default function Dashboard({ name }: Props) {
     return (
-        <div className="min-h-screen bg-zinc-50 text-zinc-900">
-            <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-6 py-4">
-                <span className="text-sm font-semibold tracking-wide text-zinc-500 uppercase">Riki</span>
+        <VStack minHeight="100vh">
+            <HStack as="header" hAlign="between" vAlign="center" paddingInline={6} paddingBlock={3}>
+                <Text type="label" color="secondary" weight="semibold">
+                    Riki
+                </Text>
                 <Form action="/logout" method="post">
                     {({ processing }) => (
-                        <button
-                            type="submit"
-                            disabled={processing}
-                            className="text-sm text-zinc-600 hover:text-zinc-900"
-                        >
-                            Log out
-                        </button>
+                        <Button type="submit" variant="ghost" size="sm" label="Log out" isLoading={processing} />
                     )}
                 </Form>
-            </header>
-            <main className="px-6 py-10">
-                <h1 className="text-2xl font-semibold">Welcome, {name}</h1>
-                <p className="mt-2 text-sm text-zinc-600">Folders and pages will appear here.</p>
-            </main>
-        </div>
+            </HStack>
+            <Divider />
+            <VStack as="main" gap={2} padding={6}>
+                <Heading level={1}>Welcome, {name}</Heading>
+                <Text color="secondary">Folders and pages will appear here.</Text>
+            </VStack>
+        </VStack>
     );
 }

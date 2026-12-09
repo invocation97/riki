@@ -1,3 +1,8 @@
+import { Card } from '@astryxdesign/core/Card';
+import { Center } from '@astryxdesign/core/Center';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
 import type { ReactNode } from 'react';
 
 interface Props {
@@ -8,13 +13,27 @@ interface Props {
 
 export default function AuthLayout({ title, description, children }: Props) {
     return (
-        <div className="flex min-h-screen items-center justify-center bg-zinc-50 px-6 py-12 text-zinc-900">
-            <main className="w-full max-w-sm">
-                <p className="mb-8 text-sm font-semibold tracking-wide text-zinc-500 uppercase">Riki</p>
-                <h1 className="text-2xl font-semibold">{title}</h1>
-                {description && <p className="mt-2 text-sm text-zinc-600">{description}</p>}
-                <div className="mt-8">{children}</div>
-            </main>
-        </div>
+        <Center role="main" padding={6} minHeight="100vh">
+            <VStack gap={4} width="100%" maxWidth={400}>
+                <Text type="label" color="secondary" weight="semibold">
+                    Riki
+                </Text>
+                <Card padding={8}>
+                    <VStack gap={5}>
+                        <VStack gap={1}>
+                            <Heading level={2} accessibilityLevel={1}>
+                                {title}
+                            </Heading>
+                            {description && (
+                                <Text color="secondary" size="sm">
+                                    {description}
+                                </Text>
+                            )}
+                        </VStack>
+                        {children}
+                    </VStack>
+                </Card>
+            </VStack>
+        </Center>
     );
 }

@@ -1,4 +1,9 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Code } from '@astryxdesign/core/Code';
+import { VStack } from '@astryxdesign/core/VStack';
 import { Link } from '@inertiajs/react';
+import * as stylex from '@stylexjs/stylex';
 import { useState } from 'react';
 
 import AuthLayout from '../../layouts/AuthLayout';
@@ -6,6 +11,12 @@ import AuthLayout from '../../layouts/AuthLayout';
 interface Props {
     codes: string[];
 }
+
+const styles = stylex.create({
+    code: {
+        userSelect: 'all',
+    },
+});
 
 export default function RecoveryCodes({ codes }: Props) {
     const [copied, setCopied] = useState(false);
@@ -20,29 +31,20 @@ export default function RecoveryCodes({ codes }: Props) {
             title="Save your recovery codes"
             description="Each code works once, if you lose access to your authenticator app. Store them somewhere safe. You won't see them again."
         >
-            <ul className="grid grid-cols-2 gap-2 rounded-md bg-zinc-100 p-4 font-mono text-sm">
-                {codes.map((code) => (
-                    <li key={code} className="select-all">
-                        {code}
-                    </li>
-                ))}
-            </ul>
+            <Card variant="muted">
+                <VStack gap={1}>
+                    {codes.map((code) => (
+                        <Code key={code} xstyle={styles.code}>
+                            {code}
+                        </Code>
+                    ))}
+                </VStack>
+            </Card>
 
-            <div className="mt-6 flex flex-col gap-3">
-                <button
-                    type="button"
-                    onClick={copy}
-                    className="w-full rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium hover:bg-zinc-50"
-                >
-                    {copied ? 'Copied' : 'Copy codes'}
-                </button>
-                <Link
-                    href="/"
-                    className="w-full rounded-md bg-zinc-900 px-4 py-2 text-center text-sm font-medium text-white hover:bg-zinc-700"
-                >
-                    I've saved them
-                </Link>
-            </div>
+            <VStack gap={3}>
+                <Button label={copied ? 'Copied' : 'Copy codes'} clickAction={copy} size="lg" width="100%" />
+                <Button label="I've saved them" variant="primary" href="/" as={Link} size="lg" width="100%" />
+            </VStack>
         </AuthLayout>
     );
 }

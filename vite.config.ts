@@ -1,6 +1,5 @@
 import inertia from '@inertiajs/vite';
-import tailwindcss from '@tailwindcss/vite';
-import { wgslVitePlugin } from '@vgpu/wgsl/loader-vite';
+import stylex from '@stylexjs/unplugin';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
@@ -24,9 +23,9 @@ export default defineConfig({
             detectTls: false,
         }),
         inertia(),
+        // Compiles our own stylex.create() calls. Astryx components ship prebuilt CSS.
+        stylex.vite({ devMode: 'css-only' }),
         react(),
-        tailwindcss(),
-        wgslVitePlugin(),
     ]),
     server: {
         host: 'localhost',
