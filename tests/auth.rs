@@ -39,6 +39,10 @@ async fn setup_creates_the_first_admin_once(app: Application) -> laravel::Result
         .expect("admin");
     assert_eq!(admin.role, Role::Admin);
 
+    app.assert_database_count("folders", 1).await;
+    app.assert_database_has("pages", json!({ "title": "Welcome to Riki", "created_by_id": admin.id}))
+        .await;
+
     app.get("/setup").await.assert_not_found();
     app.post("/setup")
         .form([

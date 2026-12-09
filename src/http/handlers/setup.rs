@@ -2,8 +2,9 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
-use laravel::prelude::*;
+use laravel::{db, prelude::*};
 
+use crate::actions::folders;
 use crate::http::handlers::two_factor_enrollments;
 use crate::models::{Role, User};
 
@@ -28,11 +29,18 @@ pub async fn create() -> laravel::Result<Page> {
 pub async fn store(auth: Auth<User>, Valid(form): Valid<NewAdmin>) -> laravel::Result<Redirect> {
     ensure_first_run().await?;
 
-    let user = create!(User {
-        name: &form.name,
-        email: &form.email,
-        password: &form.password,
-        role: Role::Admin,
+    let user = db::transaction(async |_| {
+        let user = create!(User {
+            name: &form.name,
+            email: &form.email,
+            password: &form.password,
+            role: Role::Admin,
+        })
+        .await?;
+
+        folders::create_starter(&user).await?;
+
+        Ok(user)
     })
     .await?;
 
