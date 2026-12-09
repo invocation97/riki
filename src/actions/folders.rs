@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::errors::Status;
 use laravel::model::create;
 
@@ -11,6 +12,10 @@ pub enum TreeError {
     #[error("Folders can be nested at most {max} levels deep")]
     #[status(422)]
     TooDeep { max: u8 },
+
+    #[error("A folder named \"{name}\" already exists here")]
+    #[status(422)]
+    NameTaken { name: String },
 }
 
 pub async fn create(parent: Option<&Folder>, name: &str) -> laravel::Result<Folder> {
@@ -23,13 +28,31 @@ pub async fn create(parent: Option<&Folder>, name: &str) -> laravel::Result<Fold
         return Err(TreeError::TooDeep { max: MAX_DEPTH + 1 }.into());
     }
 
-    create!(Folder {
-        parent_id: parent.map(|parent| parent.id),
+    let parent_id = parent.map(|parent| parent.id);
+
+    let name_taken = Folder::query()
+        .filter(Folder::parent_id.eq(parent_id))
+        .filter(Folder::name.eq(name))
+        .exists()
+        .await?;
+
+    if name_taken {
+        return Err(TreeError::NameTaken { name: name.to_owned() }.into());
+    }
+
+    let created = create!(Folder {
+        parent_id,
         name,
         depth,
         path
     })
-    .await
+    .await;
+
+    // Two requests can pass the check above at the same moment; the unique index settles it.
+    match created {
+        Err(error) if db::is_unique_violation(&error) => Err(TreeError::NameTaken { name: name.to_owned() }.into()),
+        created => created,
+    }
 }
 
 pub async fn create_starter(author: &User) -> laravel::Result<Folder> {

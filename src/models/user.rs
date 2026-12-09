@@ -40,6 +40,12 @@ pub struct User {
     pub two_factor_last_step: Option<i64>,
 }
 
+impl User {
+    pub fn is_admin(&self) -> bool {
+        self.role == Role::Admin
+    }
+}
+
 #[factory(User)]
 pub struct UserFactory;
 

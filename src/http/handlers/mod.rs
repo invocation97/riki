@@ -1,4 +1,5 @@
 pub mod dashboard;
+pub mod folders;
 pub mod recovery_codes;
 pub mod sessions;
 pub mod setup;

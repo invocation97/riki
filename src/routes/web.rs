@@ -1,9 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
+use laravel::routing::resource;
 
 use crate::http::handlers::{
-    dashboard, recovery_codes, sessions, setup, two_factor_challenges, two_factor_enrollments,
+    dashboard, folders, recovery_codes, sessions, setup, two_factor_challenges, two_factor_enrollments,
 };
 use crate::http::middleware::require_two_factor;
 
@@ -27,6 +28,7 @@ pub fn routes(route: &mut Router) {
 
         route.middleware(require_two_factor).group(|route| {
             route.get("/", dashboard::show);
+            resource!(folders::{show, store});
         });
     });
 

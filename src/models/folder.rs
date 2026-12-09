@@ -1,5 +1,6 @@
 use laravel::{
     Enum,
+    auth::{Access, policy},
     model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model},
     str::Uuid,
     time::Timestamp,
@@ -30,7 +31,7 @@ pub struct Folder {
     pub grants: HasMany<FolderGrant>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize, Deserialize, Enum, Eq, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessLevel {
     Reader,
@@ -96,5 +97,86 @@ impl FolderGrantFactory {
 
     pub fn manager(self) -> Self {
         self.state(|folder_grant, _| folder_grant.level(AccessLevel::Manager))
+    }
+}
+
+impl Folder {
+    pub fn ancestor_ids(&self) -> Vec<Uuid> {
+        self.path.split('/').filter_map(|id| id.parse().ok()).collect()
+    }
+
+    pub async fn access_for(&self, user: &User) -> laravel::Result<Option<AccessLevel>> {
+        let mut ids = self.ancestor_ids();
+        ids.push(self.id);
+
+        let grants = FolderGrant::query()
+            .filter(FolderGrant::user_id.eq(user.id))
+            .filter(FolderGrant::folder_id.is_in(&ids))
+            .get()
+            .await?;
+
+        Ok(grants.into_iter().map(|grant| grant.level).max())
+    }
+
+    /// The folders above this one that the user may open, outermost first.
+    pub async fn ancestors_visible_to(&self, user: &User) -> laravel::Result<Vec<Folder>> {
+        let ids = self.ancestor_ids();
+
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let ancestors = Folder::query()
+            .filter(Folder::id.is_in(&ids))
+            .order_by(Folder::depth)
+            .get()
+            .await?;
+
+        if user.is_admin() {
+            return Ok(ancestors);
+        }
+
+        let granted: Vec<Uuid> = FolderGrant::query()
+            .filter(FolderGrant::user_id.eq(user.id))
+            .filter(FolderGrant::folder_id.is_in(&ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|grant| grant.folder_id)
+            .collect();
+
+        // Access carries downward, so everything from the first granted ancestor on is visible.
+        Ok(ancestors
+            .into_iter()
+            .skip_while(|ancestor| !granted.contains(&ancestor.id))
+            .collect())
+    }
+}
+
+pub struct FolderPolicy;
+
+#[policy]
+impl FolderPolicy {
+    fn before(user: &User) -> Option<bool> {
+        user.is_admin().then_some(true)
+    }
+
+    pub async fn view(user: &User, folder: &Folder) -> laravel::Result<Access> {
+        Ok(match folder.access_for(user).await? {
+            Some(_) => Access::allow(),
+            None => Access::deny_as_not_found(),
+        })
+    }
+
+    pub async fn create_child(user: &User, parent: &Folder) -> laravel::Result<Access> {
+        Ok(match parent.access_for(user).await? {
+            Some(level) if level >= AccessLevel::Manager => Access::allow(),
+            Some(_) => Access::deny("You need manager access to add folders here."),
+            None => Access::deny_as_not_found(),
+        })
+    }
+
+    pub fn create(_user: &User) -> bool {
+        false
     }
 }

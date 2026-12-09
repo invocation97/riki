@@ -1,5 +1,38 @@
 use app::actions::folders::{self, MAX_DEPTH, TreeError};
-use laravel::Application;
+use app::models::{AccessLevel, Folder, FolderGrant, FolderPolicy, Page, User};
+use laravel::db;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+
+const SECRET: &str = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+const UNKNOWN_ID: &str = "018f0000-0000-7000-8000-000000000000";
+
+async fn admin() -> laravel::Result<User> {
+    User::factory().admin().with_two_factor(SECRET).create().await
+}
+
+async fn member() -> laravel::Result<User> {
+    User::factory().with_two_factor(SECRET).create().await
+}
+
+async fn grant(folder: &Folder, user: &User, level: AccessLevel) -> laravel::Result<FolderGrant> {
+    create!(FolderGrant {
+        folder_id: folder.id,
+        user_id: user.id,
+        level
+    })
+    .await
+}
+
+async fn nested_to_max_depth() -> laravel::Result<Folder> {
+    let mut folder = folders::create(None, "Level 0").await?;
+
+    for level in 1..=MAX_DEPTH {
+        folder = folders::create(Some(&folder), &format!("Level {level}")).await?;
+    }
+
+    Ok(folder)
+}
 
 #[laravel::test]
 async fn a_child_folder_extends_its_parents_path(_app: Application) -> laravel::Result<()> {
@@ -8,21 +41,415 @@ async fn a_child_folder_extends_its_parents_path(_app: Application) -> laravel::
 
     assert_eq!(child.depth, 1);
     assert_eq!(child.path, format!("/{}/", root.id));
+    assert_eq!(child.ancestor_ids(), vec![root.id]);
 
     Ok(())
 }
 
 #[laravel::test]
 async fn folders_nest_up_to_max_depth(_app: Application) -> laravel::Result<()> {
-    let mut folder = folders::create(None, "Level 0").await?;
+    let deepest = nested_to_max_depth().await?;
 
-    for level in 1..=MAX_DEPTH {
-        folder = folders::create(Some(&folder), &format!("Level {level}")).await?;
+    let error = folders::create(Some(&deepest), "Too deep").await.unwrap_err();
+
+    assert!(matches!(
+        error.downcast_ref::<TreeError>(),
+        Some(TreeError::TooDeep { .. })
+    ));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sibling_folders_need_different_names(_app: Application) -> laravel::Result<()> {
+    let infrastructure = folders::create(None, "Infrastructure").await?;
+    let billing = folders::create(None, "Billing").await?;
+    folders::create(Some(&infrastructure), "AWS").await?;
+
+    let error = folders::create(Some(&infrastructure), "AWS").await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<TreeError>(),
+        Some(TreeError::NameTaken { .. })
+    ));
+
+    let error = folders::create(None, "Billing").await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<TreeError>(),
+        Some(TreeError::NameTaken { .. })
+    ));
+
+    folders::create(Some(&billing), "AWS").await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_database_rejects_root_folders_with_the_same_name(_app: Application) -> laravel::Result<()> {
+    Folder::factory()
+        .state(|folder, _| folder.name("Billing"))
+        .create()
+        .await?;
+
+    let error = Folder::factory()
+        .state(|folder, _| folder.name("Billing"))
+        .create()
+        .await
+        .unwrap_err();
+
+    assert!(db::is_unique_violation(&error));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_database_rejects_subfolders_with_the_same_name(_app: Application) -> laravel::Result<()> {
+    let parent = Folder::factory().create().await?;
+    Folder::factory()
+        .child_of(&parent)
+        .state(|folder, _| folder.name("AWS"))
+        .create()
+        .await?;
+
+    let error = Folder::factory()
+        .child_of(&parent)
+        .state(|folder, _| folder.name("AWS"))
+        .create()
+        .await
+        .unwrap_err();
+
+    assert!(db::is_unique_violation(&error));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_grant_on_a_folder_covers_its_subfolders(_app: Application) -> laravel::Result<()> {
+    let root = Folder::factory().create().await?;
+    let child = Folder::factory().child_of(&root).create().await?;
+    let other = Folder::factory().create().await?;
+    let user = User::factory().create().await?;
+
+    grant(&root, &user, AccessLevel::Editor).await?;
+
+    assert_eq!(child.access_for(&user).await?, Some(AccessLevel::Editor));
+    assert_eq!(other.access_for(&user).await?, None);
+    assert!(user.can(FolderPolicy::view, &child).await?);
+    assert!(!user.can(FolderPolicy::create_child, &child).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_highest_grant_on_the_way_down_wins(_app: Application) -> laravel::Result<()> {
+    let root = Folder::factory().create().await?;
+    let child = Folder::factory().child_of(&root).create().await?;
+    let user = User::factory().create().await?;
+
+    grant(&root, &user, AccessLevel::Reader).await?;
+    grant(&child, &user, AccessLevel::Manager).await?;
+
+    assert_eq!(root.access_for(&user).await?, Some(AccessLevel::Reader));
+    assert_eq!(child.access_for(&user).await?, Some(AccessLevel::Manager));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_need_no_grants(_app: Application) -> laravel::Result<()> {
+    let folder = Folder::factory().create().await?;
+    let admin = User::factory().admin().create().await?;
+
+    assert!(admin.can(FolderPolicy::view, &folder).await?);
+    assert!(admin.can(FolderPolicy::create_child, &folder).await?);
+    assert!(admin.can(FolderPolicy::create, ()).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn guests_are_sent_to_the_login_page(app: Application) -> laravel::Result<()> {
+    let folder = Folder::factory().create().await?;
+
+    app.get(format!("/folders/{}", folder.id))
+        .await
+        .assert_redirect_to("/login");
+    app.post("/folders")
+        .form([("name", "Infrastructure")])
+        .await
+        .assert_redirect_to("/login");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_admin_creates_a_root_folder(app: Application) -> laravel::Result<()> {
+    let response = app
+        .post("/folders")
+        .acting_as(&admin().await?)
+        .form([("name", "Infrastructure")])
+        .await;
+
+    let folder = Folder::first_where(Folder::name.eq("Infrastructure"))
+        .await?
+        .expect("folder");
+
+    response.assert_redirect_to(format!("/folders/{}", folder.id));
+    assert_eq!(folder.depth, 0);
+    assert_eq!(folder.path, "/");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_member_cannot_create_a_root_folder(app: Application) -> laravel::Result<()> {
+    app.post("/folders")
+        .acting_as(&member().await?)
+        .form([("name", "Infrastructure")])
+        .await
+        .assert_forbidden();
+
+    app.assert_database_count("folders", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_is_hidden_from_members_without_access(app: Application) -> laravel::Result<()> {
+    let parent = Folder::factory().create().await?;
+    let parent_id = parent.id.to_string();
+    let member = member().await?;
+
+    app.get(format!("/folders/{parent_id}"))
+        .acting_as(&member)
+        .await
+        .assert_not_found();
+    app.post("/folders")
+        .acting_as(&member)
+        .form([("name", "AWS"), ("parent_id", parent_id.as_str())])
+        .await
+        .assert_not_found();
+
+    app.assert_database_count("folders", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn adding_a_subfolder_needs_manager_access(app: Application) -> laravel::Result<()> {
+    let parent = Folder::factory().create().await?;
+    let parent_id = parent.id.to_string();
+    let editor = member().await?;
+    let manager = member().await?;
+
+    grant(&parent, &editor, AccessLevel::Editor).await?;
+    grant(&parent, &manager, AccessLevel::Manager).await?;
+
+    app.post("/folders")
+        .acting_as(&editor)
+        .form([("name", "AWS"), ("parent_id", parent_id.as_str())])
+        .await
+        .assert_forbidden();
+    app.assert_database_count("folders", 1).await;
+
+    app.post("/folders")
+        .acting_as(&manager)
+        .form([("name", "AWS"), ("parent_id", parent_id.as_str())])
+        .await
+        .assert_redirect();
+    app.assert_database_has("folders", json!({ "name": "AWS", "parent_id": parent_id, "depth": 1 }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn manager_access_reaches_folders_further_down(app: Application) -> laravel::Result<()> {
+    let root = Folder::factory().create().await?;
+    let child = Folder::factory().child_of(&root).create().await?;
+    let child_id = child.id.to_string();
+    let manager = member().await?;
+
+    grant(&root, &manager, AccessLevel::Manager).await?;
+
+    app.post("/folders")
+        .acting_as(&manager)
+        .form([("name", "Production"), ("parent_id", child_id.as_str())])
+        .await
+        .assert_redirect();
+    app.assert_database_has(
+        "folders",
+        json!({ "name": "Production", "parent_id": child_id, "depth": 2 }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_needs_a_name(app: Application) -> laravel::Result<()> {
+    app.post("/folders")
+        .acting_as(&admin().await?)
+        .from("/")
+        .form([("name", "   ")])
+        .await
+        .assert_redirect_back_with_errors(&["name"]);
+
+    app.assert_database_count("folders", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nesting_too_deep_is_a_form_error(app: Application) -> laravel::Result<()> {
+    let deepest = nested_to_max_depth().await?;
+    let deepest_id = deepest.id.to_string();
+
+    app.post("/folders")
+        .acting_as(&admin().await?)
+        .from("/")
+        .form([("name", "Too deep"), ("parent_id", deepest_id.as_str())])
+        .await
+        .assert_redirect_back_with_errors(&["name"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_duplicate_name_is_a_form_error(app: Application) -> laravel::Result<()> {
+    folders::create(None, "Infrastructure").await?;
+
+    app.post("/folders")
+        .acting_as(&admin().await?)
+        .from("/")
+        .form([("name", "Infrastructure")])
+        .await
+        .assert_redirect_back_with_errors(&["name"]);
+
+    app.assert_database_count("folders", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unknown_parent_is_not_found(app: Application) -> laravel::Result<()> {
+    app.post("/folders")
+        .acting_as(&admin().await?)
+        .form([("name", "AWS"), ("parent_id", UNKNOWN_ID)])
+        .await
+        .assert_not_found();
+
+    app.get(format!("/folders/{UNKNOWN_ID}"))
+        .acting_as(&admin().await?)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_malformed_folder_id_is_rejected(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+
+    app.get("/folders/not-a-uuid")
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
+    app.post("/folders")
+        .acting_as(&admin)
+        .from("/")
+        .form([("name", "AWS"), ("parent_id", "not-a-uuid")])
+        .await
+        .assert_redirect_back_with_errors(&["parent_id"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_page_lists_its_subfolders_and_pages(app: Application) -> laravel::Result<()> {
+    let folder = folders::create(None, "Infrastructure").await?;
+    let reader = member().await?;
+
+    folders::create(Some(&folder), "Staging").await?;
+    folders::create(Some(&folder), "Production").await?;
+    Page::factory().for_(Page::folder, &folder).create().await?;
+    Page::factory().create().await?;
+    grant(&folder, &reader, AccessLevel::Reader).await?;
+
+    app.get(format!("/folders/{}", folder.id))
+        .acting_as(&reader)
+        .await
+        .assert_inertia()
+        .equals("folder.name", "Infrastructure")
+        .has_count("children", 2)
+        .equals("children.0.name", "Production")
+        .equals("children.1.name", "Staging")
+        .has_count("pages", 1)
+        .each("pages", |page| page.has("id").has("title").missing("body"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_page_shows_the_way_back_up(app: Application) -> laravel::Result<()> {
+    let company = folders::create(None, "Company").await?;
+    let infrastructure = folders::create(Some(&company), "Infrastructure").await?;
+    let aws = folders::create(Some(&infrastructure), "AWS").await?;
+    let member = member().await?;
+
+    grant(&infrastructure, &member, AccessLevel::Reader).await?;
+
+    app.get(format!("/folders/{}", aws.id))
+        .acting_as(&admin().await?)
+        .await
+        .assert_inertia()
+        .has_count("ancestors", 2)
+        .equals("ancestors.0.name", "Company")
+        .equals("ancestors.1.name", "Infrastructure");
+
+    // The member's access starts at Infrastructure, so Company stays out of their breadcrumbs.
+    app.get(format!("/folders/{}", aws.id))
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .has_count("ancestors", 1)
+        .equals("ancestors.0.name", "Infrastructure");
+
+    app.get(format!("/folders/{}", company.id))
+        .acting_as(&admin().await?)
+        .await
+        .assert_inertia()
+        .has_count("ancestors", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_page_says_what_the_user_may_add(app: Application) -> laravel::Result<()> {
+    let folder = Folder::factory().create().await?;
+    let url = format!("/folders/{}", folder.id);
+
+    for (level, create_page, create_folder) in [
+        (AccessLevel::Reader, false, false),
+        (AccessLevel::Editor, true, false),
+        (AccessLevel::Manager, true, true),
+    ] {
+        let member = member().await?;
+        grant(&folder, &member, level).await?;
+
+        app.get(&url)
+            .acting_as(&member)
+            .await
+            .assert_inertia()
+            .equals("can.create_page", create_page)
+            .equals("can.create_folder", create_folder);
     }
 
-    let error = folders::create(Some(&folder), "Too deep").await.unwrap_err();
-
-    assert!(error.is::<TreeError>());
+    app.get(&url)
+        .acting_as(&admin().await?)
+        .await
+        .assert_inertia()
+        .equals("can.create_page", true)
+        .equals("can.create_folder", true);
 
     Ok(())
 }
