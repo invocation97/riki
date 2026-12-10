@@ -1,6 +1,6 @@
 use laravel::{
     model::{BelongsTo, Faker, IntoCreate, create, factory, model},
-    time::{Timestamp, ToSpan},
+    time::{Dates, Timestamp, ToSpan},
 };
 
 use crate::models::{Role, User};
@@ -19,6 +19,16 @@ pub struct Invitation {
 
     #[belongs_to]
     pub invited_by: BelongsTo<User>,
+}
+
+impl Invitation {
+    pub fn is_expired(&self) -> bool {
+        self.expires_at.is_past()
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.accepted_at.is_none() && !self.is_expired()
+    }
 }
 
 #[factory(Invitation)]

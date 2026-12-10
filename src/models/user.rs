@@ -1,5 +1,5 @@
 use laravel::Enum;
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::{Authenticatable, RememberToken, policy};
 use laravel::crypt::Encrypted;
 use laravel::db::Json;
 use laravel::hash::PasswordHash;
@@ -43,6 +43,20 @@ pub struct User {
 impl User {
     pub fn is_admin(&self) -> bool {
         self.role == Role::Admin
+    }
+}
+
+/// Managing the team (its members and invitations) is reserved for admins.
+pub struct TeamPolicy;
+
+#[policy]
+impl TeamPolicy {
+    fn before(user: &User) -> Option<bool> {
+        user.is_admin().then_some(true)
+    }
+
+    pub fn manage(_user: &User) -> bool {
+        false
     }
 }
 

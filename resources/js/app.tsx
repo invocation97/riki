@@ -1,9 +1,9 @@
 import '../css/app.css';
+import { LayerProvider } from '@astryxdesign/core/Layer';
 import { LinkProvider } from '@astryxdesign/core/Link';
-import { Theme } from '@astryxdesign/core/theme';
 import { createInertiaApp, Link, router } from '@inertiajs/react';
 
-import { defaultThemeSlug, themes } from './astryx-themes';
+import { ThemedApp } from './colorMode';
 
 void createInertiaApp({
     serverHead: true,
@@ -11,9 +11,11 @@ void createInertiaApp({
         color: '#F53003',
     },
     withApp: (app) => (
-        <Theme theme={themes[defaultThemeSlug]}>
-            <LinkProvider component={Link}>{app}</LinkProvider>
-        </Theme>
+        <ThemedApp>
+            <LayerProvider toast={{ position: 'bottomEnd' }}>
+                <LinkProvider component={Link}>{app}</LinkProvider>
+            </LayerProvider>
+        </ThemedApp>
     ),
 });
 

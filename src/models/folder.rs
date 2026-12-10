@@ -118,6 +118,58 @@ impl Folder {
         Ok(grants.into_iter().map(|grant| grant.level).max())
     }
 
+    /// Every folder the user may open, outermost first. Access carries downward, so a grant
+    /// on a folder also reveals everything beneath it.
+    pub async fn visible_to(user: &User) -> laravel::Result<Vec<Folder>> {
+        let folders = Folder::query()
+            .order_by(Folder::depth)
+            .order_by(Folder::position)
+            .order_by(Folder::name)
+            .get()
+            .await?;
+
+        if user.is_admin() {
+            return Ok(folders);
+        }
+
+        let granted: Vec<Uuid> = FolderGrant::query()
+            .filter(FolderGrant::user_id.eq(user.id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|grant| grant.folder_id)
+            .collect();
+
+        Ok(folders
+            .into_iter()
+            .filter(|folder| {
+                granted.contains(&folder.id) || folder.ancestor_ids().iter().any(|id| granted.contains(id))
+            })
+            .collect())
+    }
+
+    /// Everyone who can open the folder: admins, and whoever has access here or on a folder above.
+    pub async fn audience(&self) -> laravel::Result<Vec<User>> {
+        let mut ids = self.ancestor_ids();
+        ids.push(self.id);
+
+        let granted: Vec<u64> = FolderGrant::query()
+            .filter(FolderGrant::folder_id.is_in(&ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|grant| grant.user_id)
+            .collect();
+
+        Ok(User::query()
+            .order_by(User::name)
+            .get()
+            .await?
+            .into_iter()
+            .filter(|user| user.is_admin() || granted.contains(&user.id))
+            .collect())
+    }
+
     /// The folders above this one that the user may open, outermost first.
     pub async fn ancestors_visible_to(&self, user: &User) -> laravel::Result<Vec<Folder>> {
         let ids = self.ancestor_ids();
@@ -172,6 +224,30 @@ impl FolderPolicy {
         Ok(match parent.access_for(user).await? {
             Some(level) if level >= AccessLevel::Manager => Access::allow(),
             Some(_) => Access::deny("You need manager access to add folders here."),
+            None => Access::deny_as_not_found(),
+        })
+    }
+
+    pub async fn manage_access(user: &User, folder: &Folder) -> laravel::Result<Access> {
+        Ok(match folder.access_for(user).await? {
+            Some(level) if level >= AccessLevel::Manager => Access::allow(),
+            Some(_) => Access::deny("You need manager access to change who can open this folder."),
+            None => Access::deny_as_not_found(),
+        })
+    }
+
+    pub async fn update(user: &User, folder: &Folder) -> laravel::Result<Access> {
+        Ok(match folder.access_for(user).await? {
+            Some(level) if level >= AccessLevel::Manager => Access::allow(),
+            Some(_) => Access::deny("You need manager access to rename or move this folder."),
+            None => Access::deny_as_not_found(),
+        })
+    }
+
+    pub async fn delete(user: &User, folder: &Folder) -> laravel::Result<Access> {
+        Ok(match folder.access_for(user).await? {
+            Some(level) if level >= AccessLevel::Manager => Access::allow(),
+            Some(_) => Access::deny("You need manager access to delete this folder."),
             None => Access::deny_as_not_found(),
         })
     }

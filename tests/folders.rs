@@ -1,7 +1,7 @@
 use app::actions::folders::{self, MAX_DEPTH, TreeError};
 use app::models::{AccessLevel, Folder, FolderGrant, FolderPolicy, Page, User};
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 const SECRET: &str = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
@@ -379,12 +379,20 @@ async fn a_folder_page_lists_its_subfolders_and_pages(app: Application) -> larav
         .acting_as(&reader)
         .await
         .assert_inertia()
+        .component("folders/Show")
         .equals("folder.name", "Infrastructure")
         .has_count("children", 2)
         .equals("children.0.name", "Production")
         .equals("children.1.name", "Staging")
         .has_count("pages", 1)
-        .each("pages", |page| page.has("id").has("title").missing("body"));
+        .each("pages", |page| {
+            page.has("id")
+                .has("title")
+                .has("secrets")
+                .has("updated_at")
+                .has("updated_by")
+                .missing("body")
+        });
 
     Ok(())
 }
@@ -450,6 +458,288 @@ async fn a_folder_page_says_what_the_user_may_add(app: Application) -> laravel::
         .assert_inertia()
         .equals("can.create_page", true)
         .equals("can.create_folder", true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_manager_renames_a_folder(app: Application) -> laravel::Result<()> {
+    let folder = Folder::factory().create().await?;
+    let manager = member().await?;
+    let editor = member().await?;
+    grant(&folder, &manager, AccessLevel::Manager).await?;
+    grant(&folder, &editor, AccessLevel::Editor).await?;
+    let url = format!("/folders/{}", folder.id);
+
+    app.put(&url)
+        .acting_as(&editor)
+        .form([("name", "Renamed")])
+        .await
+        .assert_forbidden();
+    app.put(&url)
+        .acting_as(&manager)
+        .form([("name", "Renamed")])
+        .await
+        .assert_redirect_to(&url);
+
+    app.assert_database_has("folders", json!({ "id": folder.id, "name": "Renamed" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_rename_cannot_take_a_siblings_name(app: Application) -> laravel::Result<()> {
+    let parent = folders::create(None, "Infrastructure").await?;
+    folders::create(Some(&parent), "AWS").await?;
+    let gcp = folders::create(Some(&parent), "GCP").await?;
+    let url = format!("/folders/{}", gcp.id);
+
+    app.put(&url)
+        .acting_as(&admin().await?)
+        .from(&url)
+        .form([("name", "AWS")])
+        .await
+        .assert_redirect_back_with_errors(&["name"]);
+
+    // Keeping the current name is not a clash with itself.
+    app.put(&url)
+        .acting_as(&admin().await?)
+        .form([("name", "GCP")])
+        .await
+        .assert_redirect_to(&url);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_an_empty_folder_can_be_deleted(app: Application) -> laravel::Result<()> {
+    let parent = folders::create(None, "Infrastructure").await?;
+    let full = folders::create(Some(&parent), "AWS").await?;
+    let empty = folders::create(Some(&parent), "Old").await?;
+    Page::factory().for_(Page::folder, &full).create().await?;
+    let admin = admin().await?;
+
+    app.get(format!("/folders/{}", full.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("can.update", true)
+        .equals("can.delete", false);
+
+    app.delete(format!("/folders/{}", full.id))
+        .acting_as(&admin)
+        .from(&format!("/folders/{}", full.id))
+        .await
+        .assert_redirect_back_with_errors(&["name"]);
+    app.delete(format!("/folders/{}", empty.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to(format!("/folders/{}", parent.id));
+
+    app.assert_database_has("folders", json!({ "id": full.id })).await;
+    app.assert_database_missing("folders", json!({ "id": empty.id })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_folder_needs_manager_access(app: Application) -> laravel::Result<()> {
+    let folder = Folder::factory().create().await?;
+    let editor = member().await?;
+    grant(&folder, &editor, AccessLevel::Editor).await?;
+
+    app.delete(format!("/folders/{}", folder.id))
+        .acting_as(&editor)
+        .await
+        .assert_forbidden();
+
+    app.assert_database_has("folders", json!({ "id": folder.id })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_navigation_lists_a_few_pages_of_each_visible_folder(app: Application) -> laravel::Result<()> {
+    let shared = Folder::factory().create().await?;
+    let hidden = Folder::factory().create().await?;
+    let member = member().await?;
+    grant(&shared, &member, AccessLevel::Reader).await?;
+
+    for _ in 0..10 {
+        Page::factory().for_(Page::folder, &shared).create().await?;
+    }
+    Page::factory().for_(Page::folder, &hidden).create().await?;
+
+    app.get(format!("/folders/{}", shared.id))
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .has_count("folders", 1)
+        .equals("folders.0.more_pages", 2)
+        .equals("folders.0.access", "reader")
+        .has_count("nav_pages", 8)
+        .equals("nav_pages.0.folder_id", shared.id.to_string().as_str())
+        .missing("nav_pages.0.body");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn moving_a_folder_carries_everything_inside_along(app: Application) -> laravel::Result<()> {
+    let infrastructure = folders::create(None, "Infrastructure").await?;
+    let aws = folders::create(Some(&infrastructure), "AWS").await?;
+    let production = folders::create(Some(&aws), "Production").await?;
+    let clients = folders::create(None, "Clients").await?;
+    let page = Page::factory().for_(Page::folder, &production).create().await?;
+
+    app.post(format!("/folders/{}/moves", aws.id))
+        .acting_as(&admin().await?)
+        .from(&format!("/folders/{}", aws.id))
+        .form([("parent_id", clients.id.to_string().as_str())])
+        .await
+        .assert_redirect_to(format!("/folders/{}", aws.id));
+
+    let aws = Folder::find_or_fail(aws.id).await?;
+    let production = Folder::find_or_fail(production.id).await?;
+
+    assert_eq!(aws.parent_id, Some(clients.id));
+    assert_eq!(
+        (aws.depth, aws.path.as_str()),
+        (1, format!("/{}/", clients.id).as_str())
+    );
+    assert_eq!(production.depth, 2);
+    assert_eq!(production.path, format!("/{}/{}/", clients.id, aws.id));
+    assert_eq!(Page::find_or_fail(page.id).await?.folder_id, production.id);
+
+    app.post(format!("/folders/{}/moves", aws.id))
+        .acting_as(&admin().await?)
+        .from("/")
+        .form([("parent_id", "")])
+        .await
+        .assert_redirect_to("/");
+
+    let production = Folder::find_or_fail(production.id).await?;
+
+    assert_eq!(Folder::find_or_fail(aws.id).await?.parent_id, None);
+    assert_eq!((production.depth, production.path), (1, format!("/{}/", aws.id)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_cannot_move_inside_itself_or_too_deep(app: Application) -> laravel::Result<()> {
+    let infrastructure = folders::create(None, "Infrastructure").await?;
+    let aws = folders::create(Some(&infrastructure), "AWS").await?;
+    let deepest = nested_to_max_depth().await?;
+    let admin = admin().await?;
+
+    for target in [&infrastructure, &aws, &deepest] {
+        app.post(format!("/folders/{}/moves", infrastructure.id))
+            .acting_as(&admin)
+            .from("/")
+            .form([("parent_id", target.id.to_string().as_str())])
+            .await
+            .assert_redirect_back_with_errors(&["parent_id"]);
+    }
+
+    assert_eq!(Folder::find_or_fail(infrastructure.id).await?.parent_id, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_moved_folder_cannot_take_a_siblings_name(app: Application) -> laravel::Result<()> {
+    let clients = folders::create(None, "Clients").await?;
+    folders::create(Some(&clients), "AWS").await?;
+    let aws = folders::create(None, "AWS").await?;
+
+    app.post(format!("/folders/{}/moves", aws.id))
+        .acting_as(&admin().await?)
+        .from("/")
+        .form([("parent_id", clients.id.to_string().as_str())])
+        .await
+        .assert_redirect_back_with_errors(&["parent_id"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn moving_a_folder_needs_manager_access_at_both_ends(app: Application) -> laravel::Result<()> {
+    let shared = folders::create(None, "Shared").await?;
+    let team = folders::create(None, "Team").await?;
+    let notes = folders::create(Some(&shared), "Notes").await?;
+    let manager = member().await?;
+    grant(&shared, &manager, AccessLevel::Manager).await?;
+    let mut on_team = grant(&team, &manager, AccessLevel::Editor).await?;
+
+    app.post(format!("/folders/{}/moves", notes.id))
+        .acting_as(&manager)
+        .form([("parent_id", team.id.to_string().as_str())])
+        .await
+        .assert_forbidden();
+    app.post(format!("/folders/{}/moves", notes.id))
+        .acting_as(&manager)
+        .form([("parent_id", "")])
+        .await
+        .assert_forbidden();
+
+    update!(on_team {
+        level: AccessLevel::Manager
+    })
+    .await?;
+
+    app.post(format!("/folders/{}/moves", notes.id))
+        .acting_as(&manager)
+        .from("/")
+        .form([("parent_id", team.id.to_string().as_str())])
+        .await
+        .assert_redirect_to("/");
+
+    assert_eq!(Folder::find_or_fail(notes.id).await?.parent_id, Some(team.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_names_everyone_who_can_open_it(app: Application) -> laravel::Result<()> {
+    let company = folders::create(None, "Company").await?;
+    let databases = folders::create(Some(&company), "Databases").await?;
+    let admin = admin().await?;
+    let inherited = member().await?;
+    let direct = member().await?;
+    let outsider = member().await?;
+
+    grant(&company, &inherited, AccessLevel::Manager).await?;
+    grant(&databases, &direct, AccessLevel::Reader).await?;
+
+    let people = app
+        .get(format!("/folders/{}/audience", databases.id))
+        .acting_as(&direct)
+        .await
+        .json();
+    let mut ids: Vec<u64> = people["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|person| person["id"].as_u64().unwrap())
+        .collect();
+    ids.sort();
+    let mut expected = vec![admin.id, inherited.id, direct.id];
+    expected.sort();
+    assert_eq!(ids, expected);
+
+    app.get(format!("/folders/{}", databases.id))
+        .acting_as(&direct)
+        .await
+        .assert_inertia()
+        .equals("audience.count", 3)
+        .equals("audience.level", "reader");
+
+    app.get(format!("/folders/{}/audience", databases.id))
+        .acting_as(&outsider)
+        .await
+        .assert_not_found();
 
     Ok(())
 }

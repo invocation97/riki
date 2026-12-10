@@ -2,11 +2,11 @@ use laravel::auth::Auth;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
 
-use crate::actions::two_factor;
+use crate::actions::{audit, two_factor};
 use crate::http::handlers::{dashboard, sessions};
-use crate::models::User;
+use crate::models::{AuditEventAction, User};
 
 const PENDING_LOGIN_SECONDS: i64 = 5 * 60;
 
@@ -25,7 +25,9 @@ pub async fn create(session: Session) -> laravel::Result<Response> {
     Ok(inertia::render("auth/TwoFactorChallenge", props! {}).into_response())
 }
 
-pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Challenge>) -> laravel::Result<Redirect> {
+pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Challenge>) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
+
     let Some(mut user) = pending_user(&session).await? else {
         return Ok(redirect!(sessions::create));
     };
@@ -35,7 +37,10 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Challe
 
     rate_limit::check(&key, limit).await??;
 
-    let passed = match (filled(form.code), filled(form.recovery_code)) {
+    let code = filled(form.code);
+    let used_recovery_code = code.is_none();
+
+    let passed = match (code, filled(form.recovery_code)) {
         (Some(code), _) => two_factor::verify(&mut user, &code).await?,
         (None, Some(code)) => two_factor::use_recovery_code(&mut user, &code).await?,
         (None, None) => false,
@@ -49,6 +54,15 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(form): Valid<Challe
     rate_limit::clear(&key).await?;
     session.forget("login");
     auth.login(&user).await?;
+
+    audit::record(
+        &user,
+        AuditEventAction::Login,
+        ("user", user.id.to_string()),
+        serde_json::json!({ "with": if used_recovery_code { "recovery_code" } else { "authenticator" } }),
+        Some(request.ip()),
+    )
+    .await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
 }

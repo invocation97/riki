@@ -5,14 +5,14 @@ Riki is a self-hosted, open-source wiki for your team's secrets. Organize creden
 Your team runs it on its own infrastructure, so your secrets never leave servers you control.
 
 > [!WARNING]
-> Riki is in early development and isn't ready to store production secrets yet. Authentication is in place; folders, pages, and secrets are being built now. See [the roadmap](#roadmap).
+> Riki is in early development and isn't ready to store production secrets yet. Authentication, invitations, folders with access grants, the page editor, secrets, templates, and the audit log are in place. See [the roadmap](#roadmap).
 
 ## Features
 
 - **Secrets encrypted at rest.** Secret values are encrypted with AES-256 before they reach the database, and they never appear in page HTML: the browser fetches a value only when someone clicks to reveal it.
 - **Mandatory two-factor authentication.** Every account must set up an authenticator app (TOTP) before it can see anything. Codes can't be reused, and single-use recovery codes cover a lost phone.
 - **Role-based access.** Administrators manage users and invitations. Everyone else gets `reader`, `editor`, or `manager` access to folders, and access carries down to everything inside them.
-- **Nested folders and Markdown pages.** Organize secrets the way your team thinks about its systems, with secrets embedded right in the documentation that explains them.
+- **Nested folders and Markdown pages.** Organize secrets the way your team thinks about its systems, with secrets embedded right in the documentation that explains them. Type `/` in a page to add a secret, a checklist, a table, or a template.
 - **Built for self-hosting.** A single binary plus PostgreSQL, with no external services required.
 
 ## Security model
@@ -98,11 +98,16 @@ npm run check                 # Frontend lint and formatting
 - [x] Data model: users, invitations, folders, access grants, pages, encrypted secrets, audit log
 - [x] First-run setup, login, and logout
 - [x] Mandatory two-factor authentication with recovery codes
-- [ ] Inviting users
-- [ ] Folders, with access grants and policies
-- [ ] Pages, with a Markdown editor
-- [ ] Secrets, with reveal-on-click and an audit trail
-- [ ] Admin screens for users, access, and the audit log
+- [x] Inviting users
+- [x] Folders, with access grants and policies
+- [x] Pages, stored as Markdown and written in a rich editor, saved when you choose to
+- [x] Secrets added with `/secret`, revealed on click, and recorded in an audit trail
+- [x] Variables added with `/variable`, for what isn't sensitive, such as URLs and usernames
+- [x] Templates written in the page editor, starting with a set the team can change, and saving any page as a template
+- [x] Renaming and deleting folders and pages
+- [x] Admin screens for users, access, and the audit log
+- [x] Moving folders and pages
+- [x] Page history with every save, earlier secret values, and a 30-day trash for deleted pages
 - [ ] Passkeys (WebAuthn)
 - [ ] Production Docker image and self-hosting guide
 - [ ] Key rotation command

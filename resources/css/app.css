@@ -1,6 +1,7 @@
 /* Astryx: the reset must load first. The theme and its fonts are imported by resources/js/astryx-themes.ts. */
 @import '@astryxdesign/core/reset.css';
 @import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/richtext/richtext.css';
 
 /* Astryx leaves the page itself unpainted. */
 body {

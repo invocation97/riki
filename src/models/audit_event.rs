@@ -1,13 +1,22 @@
 use laravel::{Enum, model::model, str::Uuid, time::Timestamp};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditEventAction {
+    SecretCreated,
     SecretRevealed,
     SecretUpdated,
+    SecretDeleted,
+    PageCreated,
+    PageUpdated,
+    PageDeleted,
+    PageRestored,
+    PageRevisionRestored,
     GrantChanged,
     UserInvited,
+    RoleChanged,
     Login,
 }
 
@@ -18,7 +27,7 @@ pub struct AuditEvent {
     pub action: AuditEventAction,
     pub subject_type: String,
     pub subject_id: String,
-    pub metadata: serde_json::Value,
+    pub metadata: Value,
     pub ip: Option<std::net::IpAddr>,
     pub created_at: Timestamp,
 }

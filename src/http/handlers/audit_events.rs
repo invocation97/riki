@@ -1,0 +1,331 @@
+use std::collections::HashMap;
+
+use laravel::db::col;
+use laravel::head::{self, Head};
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::str::Uuid;
+use laravel::time::{Dates, ToSpan};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::models::{AuditEvent, AuditEventAction, Folder, Page as WikiPage, TeamPolicy, User};
+
+/// How many events a screenful shows; "Load older events" asks for this many more.
+pub const STEP: u64 = 50;
+const MOST: u64 = 2000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, laravel::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Reveals,
+    Secrets,
+    Pages,
+    Access,
+    Logins,
+}
+
+impl EventKind {
+    fn actions(self) -> Vec<AuditEventAction> {
+        use AuditEventAction::*;
+
+        match self {
+            Self::Reveals => vec![SecretRevealed],
+            Self::Secrets => vec![SecretCreated, SecretUpdated, SecretDeleted],
+            Self::Pages => vec![
+                PageCreated,
+                PageUpdated,
+                PageDeleted,
+                PageRestored,
+                PageRevisionRestored,
+            ],
+            Self::Access => vec![GrantChanged, UserInvited, RoleChanged],
+            Self::Logins => vec![Login],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, laravel::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Period {
+    Day,
+    Week,
+    Month,
+    Quarter,
+    All,
+}
+
+#[laravel::query]
+pub struct Filters {
+    kind: Option<EventKind>,
+    #[default]
+    q: String,
+    actor: Option<u64>,
+    period: Option<Period>,
+    #[default = 50]
+    #[validate(min_value(1))]
+    limit: u64,
+}
+
+impl Filters {
+    fn period(&self) -> Period {
+        self.period.unwrap_or(Period::Week)
+    }
+}
+
+pub async fn index(user: Authenticated<User>, Query(filters): Query<Filters>) -> laravel::Result<Page> {
+    user.authorize(TeamPolicy::manage, ()).await?;
+
+    let limit = filters.limit.min(MOST);
+    let events = matching(&filters).limit(limit).get().await?;
+    let total = matching(&filters).count().await?;
+    let users = User::query().order_by(User::name).get().await?;
+    let described = Described::load(&events, &users).await?;
+
+    head::merge(Head::new().title("Audit log"));
+
+    Ok(inertia::render(
+        "audit_events/Index",
+        props! {
+            events => events.iter().map(|event| described.row(event)).collect::<Vec<_>>(),
+            total,
+            filters => json!({
+                "kind": filters.kind,
+                "q": filters.q,
+                "actor": filters.actor,
+                "period": filters.period(),
+                "limit": limit,
+            }),
+            people => users.iter().map(|person| json!({ "id": person.id, "name": person.name })).collect::<Vec<_>>(),
+        },
+    ))
+}
+
+/// The events the filters select, newest first.
+pub(crate) fn matching(filters: &Filters) -> laravel::db::Builder<AuditEvent> {
+    let q = filters.q.trim();
+    let since = match filters.period() {
+        Period::Day => Some(1),
+        Period::Week => Some(7),
+        Period::Month => Some(30),
+        Period::Quarter => Some(90),
+        Period::All => None,
+    }
+    .map(|days: i64| laravel::now().minus(days.days()).timestamp());
+
+    AuditEvent::query()
+        .when_some(filters.kind, |query, kind| {
+            query.filter(AuditEvent::action.is_in(kind.actions()))
+        })
+        .when_some(filters.actor, |query, actor| {
+            query.filter(AuditEvent::actor_id.eq(actor))
+        })
+        .when_some(since, |query, since| query.filter(AuditEvent::created_at.ge(since)))
+        .when(!q.is_empty(), |query| {
+            query.filter(
+                col("metadata->label").contains(q)
+                    | col("metadata->title").contains(q)
+                    | col("metadata->folder").contains(q)
+                    | col("metadata->email").contains(q)
+                    | col("metadata->name").contains(q),
+            )
+        })
+        .latest(AuditEvent::created_at)
+}
+
+/// What an event did and to what, in words, with a link to it when it still exists.
+pub(crate) struct Described {
+    users: HashMap<u64, String>,
+    pages: HashMap<Uuid, String>,
+    folders: HashMap<Uuid, String>,
+}
+
+impl Described {
+    pub(crate) async fn load(events: &[AuditEvent], users: &[User]) -> laravel::Result<Self> {
+        let page_ids: Vec<Uuid> = events
+            .iter()
+            .filter_map(|event| match event.subject_type.as_str() {
+                "page" => event.subject_id.parse().ok(),
+                _ => event.metadata.get("page_id")?.as_str()?.parse().ok(),
+            })
+            .collect();
+        let folder_ids: Vec<Uuid> = events
+            .iter()
+            .filter(|event| event.subject_type == "folder")
+            .filter_map(|event| event.subject_id.parse().ok())
+            .collect();
+
+        Ok(Self {
+            users: users.iter().map(|user| (user.id, user.name.clone())).collect(),
+            pages: WikiPage::query()
+                .filter(WikiPage::id.is_in(&page_ids))
+                .filter(WikiPage::deleted_at.is_null())
+                .get()
+                .await?
+                .into_iter()
+                .map(|page| (page.id, page.title))
+                .collect(),
+            folders: Folder::query()
+                .filter(Folder::id.is_in(&folder_ids))
+                .get()
+                .await?
+                .into_iter()
+                .map(|folder| (folder.id, folder.name))
+                .collect(),
+        })
+    }
+
+    pub(crate) fn row(&self, event: &AuditEvent) -> Value {
+        let (what, subject, href, detail) = self.describe(event);
+
+        json!({
+            "id": event.id,
+            "action": event.action,
+            "what": what,
+            "actor": event.actor_id.and_then(|id| self.users.get(&id)),
+            "subject": subject,
+            "href": href,
+            "detail": detail,
+            "ip": event.ip,
+            "created_at": event.created_at,
+        })
+    }
+
+    pub(crate) fn describe(&self, event: &AuditEvent) -> (String, String, Option<String>, String) {
+        use AuditEventAction::*;
+
+        let text = |key: &str| {
+            event
+                .metadata
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let number = |key: &str| event.metadata.get(key).and_then(Value::as_i64);
+        let page_id: Option<Uuid> = match event.subject_type.as_str() {
+            "page" => event.subject_id.parse().ok(),
+            _ => event
+                .metadata
+                .get("page_id")
+                .and_then(Value::as_str)
+                .and_then(|id| id.parse().ok()),
+        };
+        let page_title = page_id.and_then(|id| self.pages.get(&id).cloned());
+        let page_href = page_id
+            .filter(|id| self.pages.contains_key(id))
+            .map(|id| format!("/pages/{id}"));
+        let on_page = page_title.clone().unwrap_or_else(|| "A deleted page".to_owned());
+
+        match event.action {
+            SecretRevealed => {
+                let earlier = event.metadata.get("version").is_some();
+                let what = if earlier {
+                    "Revealed earlier value"
+                } else {
+                    "Revealed secret"
+                };
+                let which = if earlier { "earlier value" } else { "current value" };
+
+                (what.into(), text("label"), page_href, format!("{on_page} · {which}"))
+            }
+            SecretCreated => ("Created secret".into(), text("label"), page_href, on_page),
+            SecretUpdated => {
+                let what = if event.metadata.get("restored_version").is_some() {
+                    "Put back an earlier value"
+                } else if event.metadata.get("value_changed").and_then(Value::as_bool) == Some(true) {
+                    "Changed secret value"
+                } else if let Some(kind) = event.metadata.get("kind").and_then(Value::as_str) {
+                    if kind == "variable" {
+                        "Made it a variable"
+                    } else {
+                        "Made it a secret"
+                    }
+                } else {
+                    "Edited secret"
+                };
+
+                (what.into(), text("label"), page_href, on_page)
+            }
+            SecretDeleted => ("Deleted secret".into(), text("label"), page_href, on_page),
+            PageCreated => ("Created page".into(), text("title"), page_href, String::new()),
+            PageUpdated => {
+                let version = number("revision").map(|n| format!("Version {n}")).unwrap_or_default();
+
+                match event.metadata.get("renamed_from").and_then(Value::as_str) {
+                    Some(old) => (
+                        "Renamed page".into(),
+                        text("title"),
+                        page_href,
+                        format!("Was {old} · {version}"),
+                    ),
+                    None => ("Updated page".into(), text("title"), page_href, version),
+                }
+            }
+            PageDeleted => ("Moved page to trash".into(), text("title"), page_href, String::new()),
+            PageRestored => (
+                "Restored page from trash".into(),
+                text("title"),
+                page_href,
+                String::new(),
+            ),
+            PageRevisionRestored => {
+                let detail = number("restored_revision")
+                    .map(|n| format!("Version {n} brought back"))
+                    .unwrap_or_default();
+
+                ("Restored version".into(), text("title"), page_href, detail)
+            }
+            GrantChanged => {
+                let folder_id: Option<Uuid> = event.subject_id.parse().ok();
+                let href = folder_id
+                    .filter(|id| self.folders.contains_key(id))
+                    .map(|id| format!("/folders/{id}"));
+                let person = event
+                    .metadata
+                    .get("user_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|id| self.users.get(&id).cloned())
+                    .unwrap_or_else(|| "Someone".to_owned());
+                let level = match text("level").as_str() {
+                    "" => "access removed".to_owned(),
+                    level => capitalized(level),
+                };
+
+                (
+                    "Changed access".into(),
+                    text("folder"),
+                    href,
+                    format!("{person}: {level}"),
+                )
+            }
+            UserInvited => (
+                "Sent invitation".into(),
+                text("email"),
+                None,
+                capitalized(&text("role")),
+            ),
+            RoleChanged => (
+                "Changed role".into(),
+                text("name"),
+                None,
+                format!("Now {}", text("role")),
+            ),
+            Login => (
+                "Logged in".into(),
+                String::new(),
+                None,
+                event.ip.map(|ip| format!("From {ip}")).unwrap_or_default(),
+            ),
+        }
+    }
+}
+
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}

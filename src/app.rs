@@ -1,4 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::middleware::TrimStrings;
 use laravel::validation::PasswordRule;
 use laravel::{Application, inertia, model};
 
@@ -26,6 +27,14 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
+            // Whitespace in a secret value or a page body is the user's, not noise.
+            middleware.replace(TrimStrings::except([
+                "password",
+                "password_confirmation",
+                "current_password",
+                "value",
+                "body",
+            ]));
         })
         .with_services(|app| {
             app.instance(PasswordRule::min(12));

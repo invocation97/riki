@@ -1,0 +1,21 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Join {{ team }}</h1>
+    <p>
+        {{ inviter }} invited you to {{ team }}, where your team keeps its documentation and secrets.
+    </p>
+    <p>
+        Choose a password and set up two-factor authentication to get started. This link works once and
+        expires in {{ valid_for_days }} days.
+    </p>
+
+    {{ mail.button("Accept invitation", url) }}
+{% endblock %}
+
+{% block subcopy %}
+    {% call mail.subcopy() %}
+        If the button doesn't work, copy this address into your browser: {{ url }}
+    {% endcall %}
+{% endblock %}

@@ -1,16 +1,31 @@
 use laravel::{
+    Enum,
     crypt::Encrypted,
-    model::{BelongsTo, Faker, IntoCreate, create, factory, model},
+    model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model},
     str::Uuid,
     time::Timestamp,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::models::{Page, User};
+
+/// A secret stays masked until someone reveals it, and every reveal is audited. A variable is
+/// for the parts of a login that aren't sensitive, such as its URL or username: anyone who can
+/// read the page sees it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretKind {
+    #[default]
+    Secret,
+    Variable,
+}
 
 #[model]
 pub struct Secret {
     pub id: Uuid,
     pub page_id: Uuid,
+    #[default]
+    pub kind: SecretKind,
     pub label: String,
     #[serde(skip)]
     pub value: Encrypted<String>,
@@ -18,6 +33,8 @@ pub struct Secret {
     pub updated_by_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Removed from its page, but kept so the page's history can still show and bring it back.
+    pub deleted_at: Option<Timestamp>,
 
     #[belongs_to]
     pub page: BelongsTo<Page>,
@@ -26,6 +43,15 @@ pub struct Secret {
     pub created_by: BelongsTo<Option<User>>,
     #[belongs_to]
     pub updated_by: BelongsTo<Option<User>>,
+
+    #[has_many]
+    pub versions: HasMany<SecretVersion>,
+}
+
+impl Secret {
+    pub fn is_variable(&self) -> bool {
+        self.kind == SecretKind::Variable
+    }
 }
 
 #[factory(Secret)]
@@ -39,4 +65,22 @@ impl SecretFactory {
             value: fake.alphanumeric(24)
         })
     }
+
+    pub fn variable(self) -> Self {
+        self.state(|secret, _| secret.kind(SecretKind::Variable))
+    }
+}
+
+/// One value a secret has held. A new one is written each time the value changes.
+#[model]
+pub struct SecretVersion {
+    pub id: Uuid,
+    pub secret_id: Uuid,
+    #[serde(skip)]
+    pub value: Encrypted<String>,
+    pub created_by_id: Option<u64>,
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub secret: BelongsTo<Secret>,
 }

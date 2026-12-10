@@ -134,6 +134,9 @@ async fn a_valid_code_completes_the_login(app: Application) -> laravel::Result<(
         .assert_redirect_to("/")
         .assert_authenticated_as(&user);
 
+    app.assert_database_has("audit_events", json!({ "actor_id": user.id, "action": "login" }))
+        .await;
+
     Ok(())
 }
 
