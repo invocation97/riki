@@ -2,11 +2,11 @@ use laravel::db::Json;
 use laravel::inertia::{self, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
 
-use crate::actions::two_factor;
+use crate::actions::{audit, two_factor};
 use crate::http::handlers::{dashboard, recovery_codes};
-use crate::models::User;
+use crate::models::{AuditEventAction, User};
 
 const PENDING_SECRET: &str = "two_factor.pending_secret";
 
@@ -41,8 +41,10 @@ pub async fn create(Authenticated(user): Authenticated<User>, session: Session) 
 pub async fn store(
     Authenticated(mut user): Authenticated<User>,
     session: Session,
-    Valid(form): Valid<Confirmation>,
+    input: ValidRequest<Confirmation>,
 ) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
+
     if user.two_factor_confirmed_at.is_some() {
         return Ok(redirect!(dashboard::show));
     }
@@ -69,6 +71,16 @@ pub async fn store(
     .await?;
 
     session.forget(PENDING_SECRET);
+
+    // Setting up the second factor finishes a new account's first sign-in, which no challenge sees.
+    audit::record(
+        &user,
+        AuditEventAction::Login,
+        ("user", user.id.to_string()),
+        serde_json::json!({ "with": "authenticator" }),
+        Some(request.ip()),
+    )
+    .await?;
 
     Ok(redirect!(recovery_codes::show).with("recovery_codes", codes))
 }

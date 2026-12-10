@@ -50,6 +50,14 @@ export function dayLabel(timestamp: string, now = new Date()): string {
     return days < 7 ? WEEKDAY.format(date) : DAY.format(date);
 }
 
+/** When something happened, in the reader's time zone, to follow a verb: “today at 14:05”, “on Monday at 09:20”. */
+export function momentOf(timestamp: string, now = new Date()): string {
+    const day = dayLabel(timestamp, now);
+    const when = day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : `on ${day}`;
+
+    return `${when} at ${timeOf(timestamp)}`;
+}
+
 function startOfDay(date: Date): number {
     return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }

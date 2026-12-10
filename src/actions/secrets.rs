@@ -213,10 +213,12 @@ pub async fn reveal_version(
     Ok(String::clone(&version.value))
 }
 
-/// The newest version of each of the page's secrets, by secret.
+/// The newest version of each secret the page's text shows, by secret. A secret the text left out
+/// isn't part of what the page says, even while it waits to be put back.
 pub async fn current_versions(page: &Page) -> laravel::Result<HashMap<Uuid, Uuid>> {
     let ids: Vec<Uuid> = Secret::query()
         .filter(Secret::page_id.eq(page.id))
+        .filter(Secret::id.is_in(references(&page.body)))
         .get()
         .await?
         .iter()

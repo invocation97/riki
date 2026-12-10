@@ -19,6 +19,10 @@ const styles = stylex.create({
         flexGrow: 1,
         minWidth: 0,
     },
+    // The person picker takes the row's spare room, never the space these need for their labels.
+    keep: {
+        flexShrink: 0,
+    },
 });
 
 interface Grant {
@@ -89,6 +93,7 @@ export default function AccessDialog({ isOpen, onOpenChange, folder, access }: P
                                 <Selector
                                     label="Access level"
                                     isLabelHidden
+                                    containerXstyle={styles.keep}
                                     options={ACCESS_OPTIONS}
                                     value={form.data.level}
                                     onChange={(level) => level && form.setData('level', level as AccessLevel)}
@@ -96,6 +101,7 @@ export default function AccessDialog({ isOpen, onOpenChange, folder, access }: P
                                 <Button
                                     label="Add"
                                     variant="secondary"
+                                    xstyle={styles.keep}
                                     isDisabled={!form.data.user_id}
                                     isLoading={form.processing}
                                     onClick={add}

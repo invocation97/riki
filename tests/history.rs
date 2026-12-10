@@ -68,14 +68,14 @@ async fn every_save_is_kept(app: Application) -> laravel::Result<()> {
         .has_count("revisions", 3)
         .equals("revisions.0.summary", "Edited text")
         .equals("revisions.2.summary", "Created the page")
-        .equals("selected.number", 2)
+        .equals("selected.number", 3)
         .equals("selected.is_current", true)
         // The current version is compared with the one before it.
         .equals("from.body", "First draft")
         .equals("to.body", "Second draft")
         .equals("can.restore", false);
 
-    let first = revision(&page, 1).await?;
+    let first = revision(&page, 2).await?;
 
     // An older version is compared with the current one, or with whichever version is asked for.
     app.get(format!("/revisions/{}", first.id))
@@ -84,14 +84,14 @@ async fn every_save_is_kept(app: Application) -> laravel::Result<()> {
         .assert_inertia()
         .equals("selected.body", "First draft")
         .equals("selected.is_current", false)
-        .equals("from.number", 1)
-        .equals("to.number", 2);
-    app.get(format!("/revisions/{}?to=0", first.id))
+        .equals("from.number", 2)
+        .equals("to.number", 3);
+    app.get(format!("/revisions/{}?to=1", first.id))
         .acting_as(&reader)
         .await
         .assert_inertia()
-        .equals("from.number", 1)
-        .equals("to.number", 0)
+        .equals("from.number", 2)
+        .equals("to.number", 1)
         .equals("to.body", "");
 
     Ok(())
@@ -118,24 +118,24 @@ async fn an_old_revision_shows_the_values_secrets_held_then(app: Application) ->
         .assert_ok();
     save(&app, &page, &editor, &format!("Login:\n\n{{{{secret {id}}}}}")).await?;
 
-    // Version 1 compared with the current version 2: the value at each end, and where it changed.
-    app.get(format!("/revisions/{}", revision(&page, 1).await?.id))
+    // Version 2 compared with the current version 3: the value at each end, and where it changed.
+    app.get(format!("/revisions/{}", revision(&page, 2).await?.id))
         .acting_as(&editor)
         .await
         .assert_inertia()
         .equals("secrets.0.from.value", "old@example.com")
         .equals("secrets.0.to.value", "new@example.com")
-        .equals("secrets.0.replaced_in", 2)
+        .equals("secrets.0.replaced_in", 3)
         .equals("revisions.0.summary", "Changed Username, edited text")
         .equals("revisions.1.summary", "Added Username");
 
     // The current version compares with the one before it, so the list still shows where the old value went.
-    app.get(format!("/revisions/{}", revision(&page, 2).await?.id))
+    app.get(format!("/revisions/{}", revision(&page, 3).await?.id))
         .acting_as(&editor)
         .await
         .assert_inertia()
-        .equals("from.number", 1)
-        .equals("secrets.0.replaced_in", 2);
+        .equals("from.number", 2)
+        .equals("secrets.0.replaced_in", 3);
 
     Ok(())
 }
@@ -161,7 +161,7 @@ async fn restoring_a_revision_saves_it_as_the_newest(app: Application) -> larave
         .await
         .assert_no_content();
     save(&app, &page, &editor, "Keys").await?;
-    let with_secret = revision(&page, 1).await?;
+    let with_secret = revision(&page, 2).await?;
 
     app.post(format!("/revisions/{}/restores", with_secret.id))
         .acting_as(&reader)
@@ -174,7 +174,7 @@ async fn restoring_a_revision_saves_it_as_the_newest(app: Application) -> larave
 
     let restored = Page::find_or_fail(page.id).await?;
     assert_eq!(restored.body, with_secret.body);
-    assert_eq!(restored.revision, 3);
+    assert_eq!(restored.revision, 4);
     assert!(
         Secret::find_or_fail(id.parse::<laravel::str::Uuid>().unwrap())
             .await?
@@ -192,7 +192,7 @@ async fn restoring_a_revision_saves_it_as_the_newest(app: Application) -> larave
         .acting_as(&reader)
         .await
         .assert_inertia()
-        .equals("revisions.0.summary", "Restored version 1");
+        .equals("revisions.0.summary", "Restored version 2");
 
     Ok(())
 }
@@ -219,6 +219,9 @@ async fn each_earlier_value_names_the_versions_that_used_it(app: Application) ->
         .await
         .assert_ok();
     save(&app, &page, &editor, &body).await?;
+    // Text without the secret's line doesn't use any of its values, though the secret is still there.
+    save(&app, &page, &editor, "Moved elsewhere for now").await?;
+    save(&app, &page, &editor, &body).await?;
 
     let versions = app
         .get(format!("/secrets/{id}/versions"))
@@ -234,9 +237,10 @@ async fn each_earlier_value_names_the_versions_that_used_it(app: Application) ->
             .collect()
     };
 
-    // Version 0 was saved before the secret existed; versions 1 and 2 held the first value, version 3 the second.
-    assert_eq!(numbers(0), [3]);
-    assert_eq!(numbers(1), [1, 2]);
+    // Version 1 was saved before the secret existed; versions 2 and 3 held the first value, versions 4 and 6
+    // the second, and version 5 left it out.
+    assert_eq!(numbers(0), [4, 6]);
+    assert_eq!(numbers(1), [2, 3]);
     assert_eq!(versions["page"]["title"], "Stripe");
 
     Ok(())
@@ -253,7 +257,7 @@ async fn history_is_hidden_from_outsiders(app: Application) -> laravel::Result<(
         .acting_as(&outsider)
         .await
         .assert_not_found();
-    app.get(format!("/revisions/{}", revision(&page, 0).await?.id))
+    app.get(format!("/revisions/{}", revision(&page, 1).await?.id))
         .acting_as(&outsider)
         .await
         .assert_not_found();

@@ -39,7 +39,7 @@ async fn a_reader_can_open_a_page(app: Application) -> laravel::Result<()> {
         .component("pages/Show")
         .equals("page.title", page.title.as_str())
         .equals("page.body", page.body.as_str())
-        .equals("page.revision", 0)
+        .equals("page.revision", 1)
         .equals("folder.name", folder.name.as_str())
         .has_count("ancestors", 0)
         .equals("can.update", false)
@@ -57,10 +57,10 @@ async fn the_editor_saves_as_you_type(app: Application) -> laravel::Result<()> {
 
     app.put(format!("/pages/{}", page.id))
         .acting_as(&editor)
-        .json(json!({ "title": "Runbook", "body": "# Steps\n\n  indented", "revision": 0 }))
+        .json(json!({ "title": "Runbook", "body": "# Steps\n\n  indented", "revision": 1 }))
         .await
         .assert_ok()
-        .assert_json(json!({ "revision": 1 }));
+        .assert_json(json!({ "revision": 2 }));
 
     app.get(format!("/pages/{}", page.id))
         .acting_as(&editor)
@@ -68,7 +68,7 @@ async fn the_editor_saves_as_you_type(app: Application) -> laravel::Result<()> {
         .assert_inertia()
         .equals("page.title", "Runbook")
         .equals("page.body", "# Steps\n\n  indented")
-        .equals("page.revision", 1)
+        .equals("page.revision", 2)
         .equals("page.updated_by", editor.name.as_str())
         .equals("can.update", true);
 
@@ -85,20 +85,20 @@ async fn a_stale_save_does_not_overwrite_someone_elses(app: Application) -> lara
 
     app.put(&url)
         .acting_as(&first)
-        .json(json!({ "title": "First", "body": "mine", "revision": 0 }))
+        .json(json!({ "title": "First", "body": "mine", "revision": 1 }))
         .await
         .assert_ok();
 
     app.put(&url)
         .acting_as(&second)
-        .json(json!({ "title": "Second", "body": "theirs", "revision": 0 }))
+        .json(json!({ "title": "Second", "body": "theirs", "revision": 1 }))
         .await
         .assert_status(409)
         .assert_json(json!({ "updated_by": first.name }));
 
     app.assert_database_has(
         "pages",
-        json!({ "id": page.id, "title": "First", "body": "mine", "revision": 1 }),
+        json!({ "id": page.id, "title": "First", "body": "mine", "revision": 2 }),
     )
     .await;
 
@@ -115,7 +115,7 @@ async fn pages_in_hidden_folders_do_not_exist_for_outsiders(app: Application) ->
     app.get(&url).acting_as(&outsider).await.assert_not_found();
     app.put(&url)
         .acting_as(&outsider)
-        .json(json!({ "title": "Taken over", "revision": 0 }))
+        .json(json!({ "title": "Taken over", "revision": 1 }))
         .await
         .assert_not_found();
     app.delete(&url).acting_as(&outsider).await.assert_not_found();
@@ -194,7 +194,7 @@ async fn a_page_needs_a_title(app: Application) -> laravel::Result<()> {
 
     app.put(format!("/pages/{}", page.id))
         .acting_as(&admin().await?)
-        .json(json!({ "title": "  ", "body": "Orphaned text", "revision": 0 }))
+        .json(json!({ "title": "  ", "body": "Orphaned text", "revision": 1 }))
         .await
         .assert_status(422);
 
@@ -217,7 +217,7 @@ async fn a_reader_cannot_add_change_or_delete_pages(app: Application) -> laravel
         .assert_forbidden();
     app.put(format!("/pages/{}", page.id))
         .acting_as(&reader)
-        .json(json!({ "title": "Sneaky", "revision": 0 }))
+        .json(json!({ "title": "Sneaky", "revision": 1 }))
         .await
         .assert_forbidden();
     app.delete(format!("/pages/{}", page.id))
@@ -278,6 +278,11 @@ async fn an_editor_moves_a_page_to_another_folder_they_edit(app: Application) ->
         .assert_redirect_to(format!("/pages/{}", page.id));
 
     assert_eq!(Page::find_or_fail(page.id).await?.folder_id, to.id);
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "page_moved", "actor_id": editor.id, "subject_id": page.id.to_string() }),
+    )
+    .await;
 
     Ok(())
 }

@@ -192,12 +192,19 @@ async fn an_invitation_needs_a_valid_email_and_role(app: Application) -> laravel
 async fn an_admin_can_revoke_an_invitation(app: Application) -> laravel::Result<()> {
     let (invitation, token) = invited("grace@example.com").await?;
 
+    let admin = admin().await?;
+
     app.delete(format!("/invitations/{}", invitation.id))
-        .acting_as(&admin().await?)
+        .acting_as(&admin)
         .await
         .assert_redirect_to("/users");
 
     app.assert_database_count("invitations", 0).await;
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "invitation_revoked", "actor_id": admin.id, "subject_id": invitation.id.to_string() }),
+    )
+    .await;
     app.get(format!("/join/{token}")).await.assert_not_found();
 
     Ok(())

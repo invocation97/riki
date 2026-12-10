@@ -2,12 +2,13 @@ use laravel::head::{self, Head};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
+use crate::actions::audit;
 use crate::actions::folders::{self, TreeError};
 use crate::http::handlers::dashboard;
-use crate::models::{Folder, FolderGrant, FolderPolicy, Page, PagePolicy, Secret, SecretKind, User};
+use crate::models::{AuditEventAction, Folder, FolderGrant, FolderPolicy, Page, PagePolicy, Secret, SecretKind, User};
 
 pub mod audience;
 pub mod grants;
@@ -121,7 +122,8 @@ pub async fn show(user: Authenticated<User>, folder: Folder) -> laravel::Result<
     ))
 }
 
-pub async fn store(user: Authenticated<User>, Valid(form): Valid<NewFolder>) -> laravel::Result<Redirect> {
+pub async fn store(user: Authenticated<User>, input: ValidRequest<NewFolder>) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
     let parent = match form.parent_id {
         Some(id) => Some(Folder::find_or_fail(id).await?),
         None => None,
@@ -137,15 +139,27 @@ pub async fn store(user: Authenticated<User>, Valid(form): Valid<NewFolder>) -> 
         result => result?,
     };
 
+    audit::record(
+        &user,
+        AuditEventAction::FolderCreated,
+        ("folder", folder.id.to_string()),
+        json!({ "folder": folder.name, "parent": parent.map(|parent| parent.name) }),
+        Some(request.ip()),
+    )
+    .await?;
+
     Ok(redirect!(show, &folder))
 }
 
 pub async fn update(
     user: Authenticated<User>,
     mut folder: Folder,
-    Valid(form): Valid<FolderChanges>,
+    input: ValidRequest<FolderChanges>,
 ) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
     user.authorize(FolderPolicy::update, &folder).await?;
+
+    let old_name = folder.name.clone();
 
     if let Err(error) = folders::rename(&mut folder, &form.name).await {
         if error.is::<TreeError>() {
@@ -155,13 +169,25 @@ pub async fn update(
         return Err(error);
     }
 
+    if folder.name != old_name {
+        audit::record(
+            &user,
+            AuditEventAction::FolderRenamed,
+            ("folder", folder.id.to_string()),
+            json!({ "folder": folder.name, "renamed_from": old_name }),
+            Some(request.ip()),
+        )
+        .await?;
+    }
+
     Ok(redirect!(show, &folder))
 }
 
-pub async fn destroy(user: Authenticated<User>, folder: Folder) -> laravel::Result<Redirect> {
+pub async fn destroy(user: Authenticated<User>, folder: Folder, request: Request) -> laravel::Result<Redirect> {
     user.authorize(FolderPolicy::delete, &folder).await?;
 
     let parent_id = folder.parent_id;
+    let (folder_id, name) = (folder.id, folder.name.clone());
 
     if let Err(error) = folders::delete(folder).await {
         if error.is::<TreeError>() {
@@ -170,6 +196,15 @@ pub async fn destroy(user: Authenticated<User>, folder: Folder) -> laravel::Resu
 
         return Err(error);
     }
+
+    audit::record(
+        &user,
+        AuditEventAction::FolderDeleted,
+        ("folder", folder_id.to_string()),
+        json!({ "folder": name }),
+        Some(request.ip()),
+    )
+    .await?;
 
     inertia::flash("toast", "Folder deleted.")?;
 

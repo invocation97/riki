@@ -17,8 +17,8 @@ interface Props {
 export default function NewFolderDialog({ isOpen, onOpenChange, parentId = null }: Props) {
     const { folders, auth } = usePage().props;
     const isAdmin = auth.user?.role === 'admin';
-    const suggested = parentId === null ? (isAdmin ? TOP_LEVEL : undefined) : parentId;
-    const fallback = suggested ?? folders.find(canManage)?.id ?? null;
+    const given = folders.find((folder) => folder.id === parentId && canManage(folder))?.id;
+    const fallback = given ?? (isAdmin ? TOP_LEVEL : folders.find(canManage)?.id) ?? null;
     const [chosen, setChosen] = useState<string | null>(null);
     const target = chosen ?? fallback;
 

@@ -18,7 +18,7 @@ import {
     StarIcon,
     TrashIcon,
 } from '@heroicons/react/24/outline';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
 import type { Command } from '../../commands';
@@ -96,10 +96,13 @@ function PageScreen({
     onDiscard,
 }: Props & { onDiscard: () => void }) {
     const showToast = useToast();
+    const { name: appName, auth } = usePage().props;
     const editorRef = useRef<RichTextEditorRef>(null);
     const titleRef = useRef<HTMLInputElement>(null);
     const [title, setTitle] = useState(page.title);
     const [starId, setStarId] = useState(initialStar);
+    // A save goes over fetch rather than Inertia, so the props keep describing the copy this screen opened with.
+    const [lastSave, setLastSave] = useState({ versions, at: page.updated_at, by: page.updated_by });
     const [isSavingTemplate, setIsSavingTemplate] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [isMoving, setIsMoving] = useState(false);
@@ -119,6 +122,12 @@ function PageScreen({
         prepare: untitled,
         onSaved: (saved) => {
             forgetUnused(saved.body);
+            setLastSave((last) => ({
+                versions: last.versions + 1,
+                at: new Date().toISOString(),
+                by: auth.user?.name ?? null,
+            }));
+            document.title = `${untitled(saved).title} · ${appName}`;
             showToast({ body: 'Saved.', uniqueID: 'page-saved' });
         },
         onAbandon: (saved) => forgetUnused(saved.body),
@@ -221,7 +230,7 @@ function PageScreen({
                 can.update && (
                     <SaveControls
                         status={draft.status}
-                        savedName={`version ${versions}`}
+                        savedName={`version ${lastSave.versions}`}
                         onSave={() => void draft.save()}
                         onDiscard={() => {
                             forgetUnused(draft.saved.current.body);
@@ -266,7 +275,7 @@ function PageScreen({
                     )}
                     <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
                         <Button
-                            label={`${versions} versions, open history`}
+                            label={`${lastSave.versions} versions, open history`}
                             variant="secondary"
                             size="sm"
                             icon={<Icon icon={ClockIcon} />}
@@ -275,11 +284,11 @@ function PageScreen({
                         >
                             <HStack gap={1} vAlign="center">
                                 <Text type="label">
-                                    {versions} {versions === 1 ? 'version' : 'versions'}
+                                    {lastSave.versions} {lastSave.versions === 1 ? 'version' : 'versions'}
                                 </Text>
                                 <Text type="supporting">· updated</Text>
-                                <Timestamp value={page.updated_at} hasTooltip={false} />
-                                {page.updated_by && <Text type="supporting">by {page.updated_by}</Text>}
+                                <Timestamp value={lastSave.at} hasTooltip={false} />
+                                {lastSave.by && <Text type="supporting">by {lastSave.by}</Text>}
                             </HStack>
                         </Button>
                         {hasSecrets && (

@@ -23,8 +23,10 @@ export default defineConfig({
             detectTls: false,
         }),
         inertia(),
-        // Compiles our own stylex.create() calls. Astryx components ship prebuilt CSS.
-        stylex.vite({ devMode: 'css-only' }),
+        // Compiles our own stylex.create() calls. Astryx components ship prebuilt CSS in a cascade layer,
+        // and our unlayered rules beat it: with Astryx's class names, one of our rules would also override
+        // Astryx on every element of theirs that shares the class.
+        stylex.vite({ devMode: 'css-only', classNamePrefix: 'r' }),
         react(),
     ]),
     server: {

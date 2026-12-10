@@ -53,10 +53,19 @@ pub async fn store(user: Authenticated<User>, input: ValidRequest<NewInvitation>
     Ok(redirect!(users::index))
 }
 
-pub async fn destroy(user: Authenticated<User>, invitation: Invitation) -> laravel::Result<Redirect> {
+pub async fn destroy(user: Authenticated<User>, invitation: Invitation, request: Request) -> laravel::Result<Redirect> {
     user.authorize(TeamPolicy::manage, ()).await?;
 
     laravel::abort_if(invitation.accepted_at.is_some(), 404)?;
+
+    audit::record(
+        &user,
+        AuditEventAction::InvitationRevoked,
+        ("invitation", invitation.id.to_string()),
+        serde_json::json!({ "email": invitation.email, "role": invitation.role }),
+        Some(request.ip()),
+    )
+    .await?;
 
     invitation.delete().await?;
 

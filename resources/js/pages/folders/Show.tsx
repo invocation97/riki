@@ -171,11 +171,31 @@ export default function Show({ folder, ancestors, children, pages, can, access, 
                     title="This folder is empty"
                     description={
                         can.create_page
-                            ? 'Add a page to start writing, or a folder to organise what comes next.'
+                            ? can.create_folder
+                                ? 'Add a page to start writing, or a folder to organise what comes next.'
+                                : 'Add a page to start writing.'
                             : 'Nothing here yet. Pages that editors add will show up here.'
                     }
                     actions={
-                        can.create_folder && <Button label="New subfolder" onClick={() => shell.newFolder(folder.id)} />
+                        (can.create_page || can.create_folder) && (
+                            <HStack gap={2}>
+                                {can.create_page && (
+                                    <Button
+                                        label="New page"
+                                        icon={<Icon icon={PlusIcon} />}
+                                        onClick={() => shell.newPage(folder.id)}
+                                    />
+                                )}
+                                {can.create_folder && (
+                                    <Button
+                                        label="New subfolder"
+                                        variant="ghost"
+                                        icon={<Icon icon={FolderPlusIcon} />}
+                                        onClick={() => shell.newFolder(folder.id)}
+                                    />
+                                )}
+                            </HStack>
+                        )
                     }
                 />
             ) : (

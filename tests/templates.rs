@@ -151,6 +151,11 @@ async fn a_new_template_starts_empty(app: Application) -> laravel::Result<()> {
 
     assert_eq!(template.body, "");
     assert_eq!(template.created_by_id, Some(user.id));
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "template_created", "actor_id": user.id, "subject_id": template.id.to_string() }),
+    )
+    .await;
 
     app.get("/templates")
         .acting_as(&user)
@@ -220,6 +225,12 @@ async fn the_editor_saves_a_template_as_you_type(app: Application) -> laravel::R
         json!({ "id": template.id, "description": "For vendors", "body": body, "revision": 1 }),
     )
     .await;
+    app.assert_database_count("audit_events", 1).await;
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "template_updated", "actor_id": author.id, "subject_id": template.id.to_string() }),
+    )
+    .await;
 
     Ok(())
 }
@@ -277,6 +288,11 @@ async fn only_the_author_or_an_admin_deletes_a_template(app: Application) -> lar
         .assert_redirect_to("/templates");
 
     app.assert_database_count("templates", STARTERS.len() as u64).await;
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "template_deleted", "actor_id": author.id, "subject_id": mine.id.to_string() }),
+    )
+    .await;
 
     Ok(())
 }

@@ -13,7 +13,7 @@ import { CheckIcon } from '@heroicons/react/24/outline';
 import { router } from '@inertiajs/react';
 import { Fragment, useEffect, useState } from 'react';
 
-import { formatDateTime } from '../../lib';
+import { momentOf } from '../../lib';
 import { send } from './api';
 import { CLIPBOARD_FOR_S, useReveal } from './reveal';
 import type { ShownSecret } from './SecretsContext';
@@ -69,7 +69,7 @@ export default function SecretHistoryDialog({ secret, canUpdate, onClose, onRest
         try {
             onRestored(await send<ShownSecret>('post', `/secret-versions/${version.id}/restores`));
             setAnswer(await send<Answer>('get', `/secrets/${secret.id}/versions`));
-            showToast({ body: `Put back the value from ${formatDateTime(version.created_at)}.` });
+            showToast({ body: `Put back the value set ${momentOf(version.created_at)}.` });
         } catch (error) {
             showToast({ body: (error as Error).message, type: 'error' });
         } finally {
@@ -179,7 +179,7 @@ function ValueRow({
             description={
                 <HStack gap={2} vAlign="center" wrap="wrap">
                     <Text type="supporting">
-                        Set {formatDateTime(version.created_at)}
+                        Set {momentOf(version.created_at)}
                         {version.created_by && ` by ${version.created_by}`}
                     </Text>
                     <Text type="supporting">·</Text>

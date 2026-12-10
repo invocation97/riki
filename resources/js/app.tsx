@@ -4,6 +4,7 @@ import { LinkProvider } from '@astryxdesign/core/Link';
 import { createInertiaApp, Link, router } from '@inertiajs/react';
 
 import { ThemedApp } from './colorMode';
+import { ShellProvider } from './commands';
 
 void createInertiaApp({
     serverHead: true,
@@ -13,7 +14,9 @@ void createInertiaApp({
     withApp: (app) => (
         <ThemedApp>
             <LayerProvider toast={{ position: 'bottomEnd' }}>
-                <LinkProvider component={Link}>{app}</LinkProvider>
+                <LinkProvider component={Link}>
+                    <ShellProvider>{app}</ShellProvider>
+                </LinkProvider>
             </LayerProvider>
         </ThemedApp>
     ),

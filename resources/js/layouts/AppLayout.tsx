@@ -45,10 +45,10 @@ import * as stylex from '@stylexjs/stylex';
 import type { StyleXStyles } from '@stylexjs/stylex';
 import { spacingVars } from '@astryxdesign/core/theme/tokens.stylex';
 import { router, usePage } from '@inertiajs/react';
-import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { useColorMode } from '../colorMode';
-import { type Command, type Shell, ShellContext } from '../commands';
+import { type Command, useShellState } from '../commands';
 import CommandMenu from '../components/CommandMenu';
 import NewFolderDialog from '../components/NewFolderDialog';
 import NewPageDialog from '../components/NewPageDialog';
@@ -99,12 +99,9 @@ export default function AppLayout({
     const { toast, toast_action: toastAction } = usePage().flash;
     const showToast = useToast();
     const colorMode = useColorMode();
-    const [isPaletteOpen, setIsPaletteOpen] = useState(false);
     const [isShowingShortcuts, setIsShowingShortcuts] = useState(false);
-    /** The folder a new page starts in while its dialog is open. */
-    const [newPageFolder, setNewPageFolder] = useState<string | null | undefined>(undefined);
-    /** Where a new folder starts out while its dialog is open: a folder's id, or null for the top level. */
-    const [newFolderParent, setNewFolderParent] = useState<string | null | undefined>(undefined);
+    const { isPaletteOpen, setIsPaletteOpen, newPageFolder, setNewPageFolder, newFolderParent, setNewFolderParent } =
+        useShellState();
     const isCollapsed = useSyncExternalStore(
         subscribe,
         () => navCollapsed,
@@ -134,13 +131,14 @@ export default function AppLayout({
         });
     }, [toast, toastAction, showToast]);
 
-    const shell = useMemo<Shell>(
-        () => ({
-            openPalette: () => setIsPaletteOpen(true),
-            newPage: (folderId) => setNewPageFolder(folderId ?? null),
-            newFolder: (parentId) => setNewFolderParent(parentId),
-        }),
-        [],
+    // The overlays outlive this layout, so leaving the screen closes them, as it did when they lived here.
+    useEffect(
+        () => () => {
+            setIsPaletteOpen(false);
+            setNewPageFolder(undefined);
+            setNewFolderParent(undefined);
+        },
+        [setIsPaletteOpen, setNewPageFolder, setNewFolderParent],
     );
 
     const create: Command[] = [
@@ -238,217 +236,211 @@ export default function AppLayout({
     const destructive = menu.filter((command) => command.isDestructive).map(menuItem);
 
     return (
-        <ShellContext.Provider value={shell}>
-            <AppShell
-                contentPadding={0}
-                sideNav={
-                    <SideNav
-                        collapsible={{ isCollapsed, onCollapsedChange: setNavCollapsed, hasButton: false }}
-                        xstyle={styles.navMotion as unknown as StyleXStyles}
-                        header={
-                            <SideNavHeading
-                                heading={name}
-                                headingHref="/"
-                                icon={<NavIcon icon={<Icon icon={BookOpenIcon} size="sm" />} />}
-                                headerEndContent={<SideNavCollapseButton />}
-                            />
-                        }
-                        topContent={
-                            isCollapsed ? (
-                                <VStack gap={1} hAlign="center">
-                                    <SideNavCollapseButton />
-                                    <Button
-                                        label="Search or run a command"
-                                        tooltip="Search or run a command (⌘K)"
-                                        icon={<Icon icon={MagnifyingGlassIcon} />}
-                                        isIconOnly
-                                        variant="ghost"
-                                        onClick={() => setIsPaletteOpen(true)}
-                                    />
-                                </VStack>
-                            ) : (
+        <AppShell
+            contentPadding={0}
+            sideNav={
+                <SideNav
+                    collapsible={{ isCollapsed, onCollapsedChange: setNavCollapsed, hasButton: false }}
+                    xstyle={styles.navMotion as unknown as StyleXStyles}
+                    header={
+                        <SideNavHeading
+                            heading={name}
+                            headingHref="/"
+                            icon={<NavIcon icon={<Icon icon={BookOpenIcon} size="sm" />} />}
+                            headerEndContent={<SideNavCollapseButton />}
+                        />
+                    }
+                    topContent={
+                        isCollapsed ? (
+                            <VStack gap={1} hAlign="center">
+                                <SideNavCollapseButton />
                                 <Button
                                     label="Search or run a command"
+                                    tooltip="Search or run a command (⌘K)"
                                     icon={<Icon icon={MagnifyingGlassIcon} />}
-                                    variant="secondary"
-                                    width="100%"
-                                    xstyle={styles.search}
+                                    isIconOnly
+                                    variant="ghost"
                                     onClick={() => setIsPaletteOpen(true)}
-                                >
-                                    <HStack gap={2} hAlign="between" vAlign="center" xstyle={styles.searchText}>
-                                        <Text type="supporting" maxLines={1}>
-                                            Search or run a command
-                                        </Text>
-                                        <Kbd keys="mod+k" />
-                                    </HStack>
-                                </Button>
-                            )
-                        }
-                        footer={
-                            <VStack gap={1}>
-                                {(isAdmin || mayAddPages) && (
-                                    <SideNavItem
-                                        label="Trash"
-                                        icon={TrashIcon}
-                                        href="/trash"
-                                        size="sm"
-                                        isSelected={url.startsWith('/trash')}
-                                    />
-                                )}
-                                {isAdmin && (
-                                    <SideNavItem
-                                        label="Team"
-                                        icon={UsersIcon}
-                                        href="/users"
-                                        size="sm"
-                                        isSelected={url.startsWith('/users')}
-                                    />
-                                )}
-                                {isAdmin && (
-                                    <SideNavItem
-                                        label="Audit log"
-                                        icon={ClipboardDocumentListIcon}
-                                        href="/audit-events"
-                                        size="sm"
-                                        isSelected={url.startsWith('/audit-events')}
-                                    />
-                                )}
-                                <Divider />
-                                {auth.user && (
-                                    <AccountRow
-                                        user={auth.user}
-                                        isCollapsed={isCollapsed}
-                                        onShowShortcuts={() => setIsShowingShortcuts(true)}
-                                    />
-                                )}
-                            </VStack>
-                        }
-                    >
-                        <SideNavSection title="Workspace" isHeaderHidden>
-                            <SideNavItem label="Home" icon={HomeIcon} href="/" isSelected={url === '/'} />
-                            <SideNavItem
-                                label="Templates"
-                                icon={DocumentDuplicateIcon}
-                                href="/templates"
-                                isSelected={url.startsWith('/templates')}
-                            />
-                        </SideNavSection>
-                        {(folders.length > 0 || isAdmin) && (
-                            <SideNavSection
-                                title="Folders"
-                                endContent={
-                                    (mayAddPages || isAdmin) && (
-                                        <Button
-                                            label={mayAddPages ? 'New page' : 'New folder'}
-                                            tooltip={mayAddPages ? 'New page (⌘⌥N)' : 'New folder'}
-                                            variant="ghost"
-                                            size="sm"
-                                            isIconOnly
-                                            icon={<Icon icon={PlusIcon} />}
-                                            onClick={() =>
-                                                mayAddPages
-                                                    ? setNewPageFolder(currentFolderId ?? null)
-                                                    : setNewFolderParent(null)
-                                            }
-                                        />
-                                    )
-                                }
-                            >
-                                <FolderTree
-                                    folders={folders}
-                                    pages={pages}
-                                    currentId={currentFolderId}
-                                    currentPageId={currentPageId}
-                                    currentPageTitle={currentPageTitle}
                                 />
-                            </SideNavSection>
-                        )}
-                    </SideNav>
-                }
-            >
-                <Layout
-                    height="fill"
-                    contentWidth={isFlush ? undefined : 1040}
-                    header={
-                        <LayoutHeader padding={2} hasDivider>
-                            <HStack gap={2} hAlign="between" vAlign="center" xstyle={styles.header}>
-                                <Breadcrumbs variant="supporting">
-                                    {trail.map((crumb) => (
-                                        <BreadcrumbItem
-                                            key={crumb.id}
-                                            href={crumb.href ?? `/folders/${crumb.id}`}
-                                            isCurrent={false}
-                                        >
-                                            {crumb.name}
-                                        </BreadcrumbItem>
-                                    ))}
-                                    <BreadcrumbItem isCurrent>{title}</BreadcrumbItem>
-                                </Breadcrumbs>
-                                <HStack gap={2} vAlign="center">
-                                    {actions}
-                                    {menu.length > 0 && (
-                                        <DropdownMenu
-                                            button={{
-                                                label: 'More actions',
-                                                tooltip: 'More actions',
-                                                icon: <Icon icon={EllipsisHorizontalIcon} />,
-                                                isIconOnly: true,
-                                                variant: 'secondary',
-                                            }}
-                                            hasChevron={false}
-                                            alignment="end"
-                                            menuWidth={280}
-                                            items={[
-                                                ...safe,
-                                                ...(safe.length > 0 && destructive.length > 0
-                                                    ? [{ type: 'divider' as const }]
-                                                    : []),
-                                                ...destructive,
-                                            ]}
-                                        />
-                                    )}
-                                </HStack>
-                            </HStack>
-                        </LayoutHeader>
-                    }
-                    content={
-                        isFlush ? (
-                            <LayoutContent padding={0} xstyle={styles.flush}>
-                                <SessionWarning />
-                                {children}
-                            </LayoutContent>
+                            </VStack>
                         ) : (
-                            <LayoutContent padding={8}>
-                                <VStack gap={6} xstyle={styles.column}>
-                                    <SessionWarning />
-                                    {children}
-                                </VStack>
-                            </LayoutContent>
+                            <Button
+                                label="Search or run a command"
+                                icon={<Icon icon={MagnifyingGlassIcon} />}
+                                variant="secondary"
+                                width="100%"
+                                xstyle={styles.search}
+                                onClick={() => setIsPaletteOpen(true)}
+                            >
+                                <HStack gap={2} hAlign="between" vAlign="center" xstyle={styles.searchText}>
+                                    <Text type="supporting" maxLines={1}>
+                                        Search or run a command
+                                    </Text>
+                                    <Kbd keys="mod+k" />
+                                </HStack>
+                            </Button>
                         )
                     }
-                />
-                <CommandMenu
-                    isOpen={isPaletteOpen}
-                    onOpenChange={setIsPaletteOpen}
-                    commands={commands}
-                    create={create}
-                    goTo={goTo}
-                />
-                <ShortcutsDialog isOpen={isShowingShortcuts} onOpenChange={setIsShowingShortcuts} />
-                <NewPageDialog
-                    key={`page:${newPageFolder ?? 'any'}`}
-                    isOpen={newPageFolder !== undefined}
-                    onOpenChange={(open) => !open && setNewPageFolder(undefined)}
-                    folderId={newPageFolder ?? undefined}
-                />
-                <NewFolderDialog
-                    key={`folder:${newFolderParent ?? 'top'}`}
-                    isOpen={newFolderParent !== undefined}
-                    onOpenChange={(open) => !open && setNewFolderParent(undefined)}
-                    parentId={newFolderParent ?? null}
-                />
-            </AppShell>
-        </ShellContext.Provider>
+                    footer={
+                        <VStack gap={1}>
+                            {(isAdmin || mayAddPages) && (
+                                <SideNavItem
+                                    label="Trash"
+                                    icon={TrashIcon}
+                                    href="/trash"
+                                    size="sm"
+                                    isSelected={url.startsWith('/trash')}
+                                />
+                            )}
+                            {isAdmin && (
+                                <SideNavItem
+                                    label="Team"
+                                    icon={UsersIcon}
+                                    href="/users"
+                                    size="sm"
+                                    isSelected={url.startsWith('/users')}
+                                />
+                            )}
+                            {isAdmin && (
+                                <SideNavItem
+                                    label="Audit log"
+                                    icon={ClipboardDocumentListIcon}
+                                    href="/audit-events"
+                                    size="sm"
+                                    isSelected={url.startsWith('/audit-events')}
+                                />
+                            )}
+                            <Divider />
+                            {auth.user && (
+                                <AccountRow
+                                    user={auth.user}
+                                    isCollapsed={isCollapsed}
+                                    onShowShortcuts={() => setIsShowingShortcuts(true)}
+                                />
+                            )}
+                        </VStack>
+                    }
+                >
+                    <SideNavSection title="Workspace" isHeaderHidden>
+                        <SideNavItem label="Home" icon={HomeIcon} href="/" isSelected={url === '/'} />
+                        <SideNavItem
+                            label="Templates"
+                            icon={DocumentDuplicateIcon}
+                            href="/templates"
+                            isSelected={url.startsWith('/templates')}
+                        />
+                    </SideNavSection>
+                    {(folders.length > 0 || isAdmin) && (
+                        <SideNavSection
+                            title="Folders"
+                            endContent={
+                                mayAddFolders && (
+                                    <Button
+                                        label="New folder"
+                                        tooltip="New folder"
+                                        variant="ghost"
+                                        size="sm"
+                                        isIconOnly
+                                        icon={<Icon icon={PlusIcon} />}
+                                        onClick={() => setNewFolderParent(null)}
+                                    />
+                                )
+                            }
+                        >
+                            <FolderTree
+                                folders={folders}
+                                pages={pages}
+                                currentId={currentFolderId}
+                                currentPageId={currentPageId}
+                                currentPageTitle={currentPageTitle}
+                            />
+                        </SideNavSection>
+                    )}
+                </SideNav>
+            }
+        >
+            <Layout
+                height="fill"
+                contentWidth={isFlush ? undefined : 1040}
+                header={
+                    <LayoutHeader padding={2} hasDivider>
+                        <HStack gap={2} hAlign="between" vAlign="center" xstyle={styles.header}>
+                            <Breadcrumbs variant="supporting">
+                                {trail.map((crumb) => (
+                                    <BreadcrumbItem
+                                        key={crumb.id}
+                                        href={crumb.href ?? `/folders/${crumb.id}`}
+                                        isCurrent={false}
+                                    >
+                                        {crumb.name}
+                                    </BreadcrumbItem>
+                                ))}
+                                <BreadcrumbItem isCurrent>{title}</BreadcrumbItem>
+                            </Breadcrumbs>
+                            <HStack gap={2} vAlign="center">
+                                {actions}
+                                {menu.length > 0 && (
+                                    <DropdownMenu
+                                        button={{
+                                            label: 'More actions',
+                                            tooltip: 'More actions',
+                                            icon: <Icon icon={EllipsisHorizontalIcon} />,
+                                            isIconOnly: true,
+                                            variant: 'secondary',
+                                        }}
+                                        hasChevron={false}
+                                        alignment="end"
+                                        menuWidth={280}
+                                        items={[
+                                            ...safe,
+                                            ...(safe.length > 0 && destructive.length > 0
+                                                ? [{ type: 'divider' as const }]
+                                                : []),
+                                            ...destructive,
+                                        ]}
+                                    />
+                                )}
+                            </HStack>
+                        </HStack>
+                    </LayoutHeader>
+                }
+                content={
+                    isFlush ? (
+                        <LayoutContent padding={0} xstyle={styles.flush}>
+                            <SessionWarning />
+                            {children}
+                        </LayoutContent>
+                    ) : (
+                        <LayoutContent padding={8}>
+                            <VStack gap={6} xstyle={styles.column}>
+                                <SessionWarning />
+                                {children}
+                            </VStack>
+                        </LayoutContent>
+                    )
+                }
+            />
+            <CommandMenu
+                isOpen={isPaletteOpen}
+                onOpenChange={setIsPaletteOpen}
+                commands={commands}
+                create={create}
+                goTo={goTo}
+            />
+            <ShortcutsDialog isOpen={isShowingShortcuts} onOpenChange={setIsShowingShortcuts} />
+            <NewPageDialog
+                key={`page:${newPageFolder ?? 'any'}`}
+                isOpen={newPageFolder !== undefined}
+                onOpenChange={(open) => !open && setNewPageFolder(undefined)}
+                folderId={newPageFolder ?? undefined}
+            />
+            <NewFolderDialog
+                key={`folder:${newFolderParent ?? 'top'}`}
+                isOpen={newFolderParent !== undefined}
+                onOpenChange={(open) => !open && setNewFolderParent(undefined)}
+                parentId={newFolderParent ?? null}
+            />
+        </AppShell>
     );
 }
 

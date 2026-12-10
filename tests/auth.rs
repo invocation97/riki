@@ -271,6 +271,10 @@ async fn enrolling_confirms_the_secret_and_issues_recovery_codes(app: Applicatio
         .assert_session_present("recovery_codes")
         .assert_session_missing("two_factor.pending_secret");
 
+    // Finishing setup is the account's first sign-in, so it's logged like any other.
+    app.assert_database_has("audit_events", json!({ "action": "login", "actor_id": user.id }))
+        .await;
+
     let user = User::find_or_fail(user.id).await?;
     assert!(user.two_factor_confirmed_at.is_some());
     assert_eq!(

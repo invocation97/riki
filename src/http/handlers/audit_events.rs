@@ -9,7 +9,7 @@ use laravel::time::{Dates, ToSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::models::{AuditEvent, AuditEventAction, Folder, Page as WikiPage, TeamPolicy, User};
+use crate::models::{AuditEvent, AuditEventAction, Folder, Page as WikiPage, TeamPolicy, Template, User};
 
 /// How many events a screenful shows; "Load older events" asks for this many more.
 pub const STEP: u64 = 50;
@@ -38,8 +38,16 @@ impl EventKind {
                 PageDeleted,
                 PageRestored,
                 PageRevisionRestored,
+                PageMoved,
+                FolderCreated,
+                FolderRenamed,
+                FolderMoved,
+                FolderDeleted,
+                TemplateCreated,
+                TemplateUpdated,
+                TemplateDeleted,
             ],
-            Self::Access => vec![GrantChanged, UserInvited, RoleChanged],
+            Self::Access => vec![GrantChanged, UserInvited, InvitationRevoked, RoleChanged],
             Self::Logins => vec![Login],
         }
     }
@@ -138,6 +146,7 @@ pub(crate) struct Described {
     users: HashMap<u64, String>,
     pages: HashMap<Uuid, String>,
     folders: HashMap<Uuid, String>,
+    templates: Vec<Uuid>,
 }
 
 impl Described {
@@ -149,11 +158,14 @@ impl Described {
                 _ => event.metadata.get("page_id")?.as_str()?.parse().ok(),
             })
             .collect();
-        let folder_ids: Vec<Uuid> = events
-            .iter()
-            .filter(|event| event.subject_type == "folder")
-            .filter_map(|event| event.subject_id.parse().ok())
-            .collect();
+        let ids_of = |subject_type: &str| -> Vec<Uuid> {
+            events
+                .iter()
+                .filter(|event| event.subject_type == subject_type)
+                .filter_map(|event| event.subject_id.parse().ok())
+                .collect()
+        };
+        let folder_ids = ids_of("folder");
 
         Ok(Self {
             users: users.iter().map(|user| (user.id, user.name.clone())).collect(),
@@ -171,6 +183,13 @@ impl Described {
                 .await?
                 .into_iter()
                 .map(|folder| (folder.id, folder.name))
+                .collect(),
+            templates: Template::query()
+                .filter(Template::id.is_in(ids_of("template")))
+                .get()
+                .await?
+                .into_iter()
+                .map(|template| template.id)
                 .collect(),
         })
     }
@@ -216,6 +235,18 @@ impl Described {
             .filter(|id| self.pages.contains_key(id))
             .map(|id| format!("/pages/{id}"));
         let on_page = page_title.clone().unwrap_or_else(|| "A deleted page".to_owned());
+        let subject_id: Option<Uuid> = event.subject_id.parse().ok();
+        let folder_href = subject_id
+            .filter(|id| event.subject_type == "folder" && self.folders.contains_key(id))
+            .map(|id| format!("/folders/{id}"));
+        let template_href = subject_id
+            .filter(|id| event.subject_type == "template" && self.templates.contains(id))
+            .map(|id| format!("/templates/{id}"));
+        let place = |key: &str| match text(key).as_str() {
+            "" => "the top level".to_owned(),
+            name => name.to_owned(),
+        };
+        let from_to = format!("From {} to {}", place("from"), place("to"));
 
         match event.action {
             SecretRevealed => {
@@ -276,11 +307,29 @@ impl Described {
 
                 ("Restored version".into(), text("title"), page_href, detail)
             }
+            PageMoved => ("Moved page".into(), text("title"), page_href, from_to),
+            FolderCreated => (
+                "Created folder".into(),
+                text("folder"),
+                folder_href,
+                match text("parent").as_str() {
+                    "" => "At the top level".to_owned(),
+                    parent => format!("In {parent}"),
+                },
+            ),
+            FolderRenamed => (
+                "Renamed folder".into(),
+                text("folder"),
+                folder_href,
+                format!("Was {}", text("renamed_from")),
+            ),
+            FolderMoved => ("Moved folder".into(), text("folder"), folder_href, from_to),
+            FolderDeleted => ("Deleted folder".into(), text("folder"), None, String::new()),
+            TemplateCreated => ("Created template".into(), text("name"), template_href, String::new()),
+            TemplateUpdated => ("Updated template".into(), text("name"), template_href, String::new()),
+            TemplateDeleted => ("Deleted template".into(), text("name"), None, String::new()),
             GrantChanged => {
-                let folder_id: Option<Uuid> = event.subject_id.parse().ok();
-                let href = folder_id
-                    .filter(|id| self.folders.contains_key(id))
-                    .map(|id| format!("/folders/{id}"));
+                let href = folder_href;
                 let person = event
                     .metadata
                     .get("user_id")
@@ -301,6 +350,12 @@ impl Described {
             }
             UserInvited => (
                 "Sent invitation".into(),
+                text("email"),
+                None,
+                capitalized(&text("role")),
+            ),
+            InvitationRevoked => (
+                "Revoked invitation".into(),
                 text("email"),
                 None,
                 capitalized(&text("role")),

@@ -171,7 +171,8 @@ function SecretForm({ request, onClose, onSave }: Props & { request: SecretReque
                         <VStack gap={3}>
                             {!isNew && !isPlaceholder && (
                                 <Text type="supporting">
-                                    The current value is kept under Earlier values. Saving the page records the change.
+                                    A new value takes effect as soon as you update it. The current one stays under
+                                    Earlier values, and the page's history shows the change from the next saved version.
                                 </Text>
                             )}
                             <HStack gap={2} hAlign="end">

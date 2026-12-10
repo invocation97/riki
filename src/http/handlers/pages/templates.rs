@@ -1,8 +1,10 @@
 use laravel::inertia;
 use laravel::prelude::*;
+use laravel::validation::ValidRequest;
 
 use crate::actions::templates;
-use crate::models::{Page, PagePolicy, Template, User};
+use crate::http::handlers::templates::record;
+use crate::models::{AuditEventAction, Page, PagePolicy, Template, User};
 
 #[laravel::input]
 #[validate(authenticated, form = "template")]
@@ -16,11 +18,13 @@ pub struct NewTemplate {
 pub async fn store(
     user: Authenticated<User>,
     page: Page,
-    Valid(form): Valid<NewTemplate>,
+    input: ValidRequest<NewTemplate>,
 ) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
     user.authorize(PagePolicy::update, &page).await?;
 
     let template = templates::save_from(&page, &form.name, form.description.as_deref(), &user).await?;
+    record(&user, AuditEventAction::TemplateCreated, &template, &request).await?;
 
     inertia::flash(
         "toast",

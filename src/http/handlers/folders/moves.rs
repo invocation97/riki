@@ -1,10 +1,12 @@
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::str::Uuid;
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
+use serde_json::json;
 
+use crate::actions::audit;
 use crate::actions::folders::{self, TreeError};
-use crate::models::{Folder, FolderPolicy, User};
+use crate::models::{AuditEventAction, Folder, FolderPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -18,9 +20,15 @@ pub struct Destination {
 pub async fn store(
     user: Authenticated<User>,
     mut folder: Folder,
-    Valid(form): Valid<Destination>,
+    input: ValidRequest<Destination>,
 ) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
     user.authorize(FolderPolicy::update, &folder).await?;
+
+    let from = match folder.parent_id {
+        Some(id) => Some(Folder::find_or_fail(id).await?.name),
+        None => None,
+    };
 
     let parent = match form.parent_id {
         Some(id) => Some(Folder::find_or_fail(id).await?),
@@ -40,7 +48,18 @@ pub async fn store(
         return Err(error);
     }
 
-    let place = parent.map_or_else(|| "the top level".to_owned(), |parent| parent.name);
+    let to = parent.map(|parent| parent.name);
+
+    audit::record(
+        &user,
+        AuditEventAction::FolderMoved,
+        ("folder", folder.id.to_string()),
+        json!({ "folder": folder.name, "from": from, "to": to }),
+        Some(request.ip()),
+    )
+    .await?;
+
+    let place = to.unwrap_or_else(|| "the top level".to_owned());
     inertia::flash("toast", format!("Moved {} to {place}.", folder.name))?;
 
     Ok(Redirect::back())

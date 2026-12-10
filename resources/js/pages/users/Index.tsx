@@ -124,6 +124,22 @@ function expiry(invitation: Invitation): string {
     return days <= 0 ? 'link expires today' : days === 1 ? 'link expires tomorrow' : `link expires in ${days} days`;
 }
 
+function CopyLinkButton({ url }: { url: string }) {
+    const [copied, setCopied] = useState(false);
+
+    return (
+        <Button
+            label={copied ? 'Copied' : 'Copy link'}
+            variant="secondary"
+            size="sm"
+            clickAction={async () => {
+                await navigator.clipboard.writeText(url);
+                setCopied(true);
+            }}
+        />
+    );
+}
+
 export default function Index({ users, invitations }: Props) {
     const [isInviting, setIsInviting] = useState(false);
     const { invitation: sent } = usePage().flash;
@@ -145,6 +161,7 @@ export default function Index({ users, invitations }: Props) {
                         title={`Invitation sent to ${sent.email}`}
                         description="The email holds this link. It is shown only now, so copy it if you'd rather pass it on yourself."
                         collapsible={false}
+                        endContent={<CopyLinkButton url={sent.url} />}
                     >
                         <Code>{sent.url}</Code>
                     </Banner>

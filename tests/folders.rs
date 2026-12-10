@@ -743,3 +743,48 @@ async fn a_folder_names_everyone_who_can_open_it(app: Application) -> laravel::R
 
     Ok(())
 }
+
+#[laravel::test]
+async fn changes_to_folders_are_in_the_audit_log(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let company = folders::create(None, "Company").await?;
+
+    app.post("/folders")
+        .acting_as(&admin)
+        .form([("name", "Infra"), ("parent_id", company.id.to_string().as_str())])
+        .await
+        .assert_redirect();
+    let folder = Folder::first_where(Folder::name.eq("Infra")).await?.expect("folder");
+
+    app.put(format!("/folders/{}", folder.id))
+        .acting_as(&admin)
+        .form([("name", "Infrastructure")])
+        .await
+        .assert_redirect();
+    app.post(format!("/folders/{}/moves", folder.id))
+        .acting_as(&admin)
+        .from(&format!("/folders/{}", folder.id))
+        .form([("parent_id", "")])
+        .await
+        .assert_redirect();
+    app.delete(format!("/folders/{}", folder.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    app.get("/audit-events")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("events", 4)
+        .equals("events.0.what", "Deleted folder")
+        .equals("events.0.subject", "Infrastructure")
+        .equals("events.1.what", "Moved folder")
+        .equals("events.1.detail", "From Company to the top level")
+        .equals("events.2.what", "Renamed folder")
+        .equals("events.2.detail", "Was Infra")
+        .equals("events.3.what", "Created folder")
+        .equals("events.3.detail", "In Company");
+
+    Ok(())
+}
