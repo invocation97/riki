@@ -47,7 +47,14 @@ impl EventKind {
                 TemplateUpdated,
                 TemplateDeleted,
             ],
-            Self::Access => vec![GrantChanged, UserInvited, InvitationRevoked, RoleChanged],
+            Self::Access => vec![
+                GrantChanged,
+                UserInvited,
+                InvitationRevoked,
+                RoleChanged,
+                UserRemoved,
+                UserRestored,
+            ],
             Self::Logins => vec![Login],
         }
     }
@@ -366,6 +373,8 @@ impl Described {
                 None,
                 format!("Now {}", text("role")),
             ),
+            UserRemoved => ("Removed access".into(), text("name"), None, text("email")),
+            UserRestored => ("Restored access".into(), text("name"), None, text("email")),
             Login => (
                 "Logged in".into(),
                 String::new(),

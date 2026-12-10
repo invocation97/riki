@@ -26,6 +26,8 @@ pub enum AuditEventAction {
     UserInvited,
     InvitationRevoked,
     RoleChanged,
+    UserRemoved,
+    UserRestored,
     Login,
 }
 

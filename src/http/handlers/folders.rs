@@ -235,7 +235,11 @@ async fn access(folder: &Folder) -> laravel::Result<Value> {
         .get()
         .await?;
     let ancestors = Folder::query().filter(Folder::id.is_in(&ancestor_ids)).get().await?;
-    let users = User::query().order_by(User::name).get().await?;
+    let users = User::query()
+        .filter(User::removed_at.is_null())
+        .order_by(User::name)
+        .get()
+        .await?;
 
     let person = |id: u64| {
         users

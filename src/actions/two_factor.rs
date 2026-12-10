@@ -1,4 +1,4 @@
-use laravel::db::Json;
+use laravel::db::{self, Json};
 use laravel::model::update;
 use laravel::str;
 use sha2::{Digest, Sha256};
@@ -32,25 +32,30 @@ pub fn matching_step(totp: &Totp, code: &str) -> Option<i64> {
 }
 
 pub async fn verify(user: &mut User, code: &str) -> laravel::Result<bool> {
-    let Some(secret) = user.two_factor_secret.clone() else {
-        return Ok(false);
-    };
+    db::transaction(async |_| {
+        *user = locked(user.id).await?;
 
-    let Some(step) = matching_step(&totp(&secret, &user.email)?, code) else {
-        return Ok(false);
-    };
+        let Some(secret) = user.two_factor_secret.clone() else {
+            return Ok(false);
+        };
 
-    // totp-rs leaves replay protection to the caller: each time step may only be accepted once...
-    if user.two_factor_last_step.is_some_and(|last| step <= last) {
-        return Ok(false);
-    }
+        let Some(step) = matching_step(&totp(&secret, &user.email)?, code) else {
+            return Ok(false);
+        };
 
-    update!(user {
-        two_factor_last_step: step
+        // totp-rs leaves replay protection to the caller: each time step may only be accepted once...
+        if user.two_factor_last_step.is_some_and(|last| step <= last) {
+            return Ok(false);
+        }
+
+        update!(user {
+            two_factor_last_step: step
+        })
+        .await?;
+
+        Ok(true)
     })
-    .await?;
-
-    Ok(true)
+    .await
 }
 
 pub fn recovery_codes() -> Vec<String> {
@@ -64,20 +69,35 @@ pub fn hash_code(code: &str) -> String {
 pub async fn use_recovery_code(user: &mut User, code: &str) -> laravel::Result<bool> {
     let hash = hash_code(code);
 
-    let Some(codes) = user.two_factor_recovery_codes.clone() else {
-        return Ok(false);
-    };
+    db::transaction(async |_| {
+        *user = locked(user.id).await?;
 
-    if !codes.contains(&hash) {
-        return Ok(false);
-    }
+        let Some(codes) = user.two_factor_recovery_codes.clone() else {
+            return Ok(false);
+        };
 
-    let remaining: Vec<String> = codes.iter().filter(|code| **code != hash).cloned().collect();
+        if !codes.contains(&hash) {
+            return Ok(false);
+        }
 
-    update!(user {
-        two_factor_recovery_codes: Json(remaining)
+        let remaining: Vec<String> = codes.iter().filter(|code| **code != hash).cloned().collect();
+
+        update!(user {
+            two_factor_recovery_codes: Json(remaining)
+        })
+        .await?;
+
+        Ok(true)
     })
-    .await?;
+    .await
+}
 
-    Ok(true)
+/// The user as stored now, locked until the transaction ends: two requests with the same code take
+/// turns, and the second sees the code already used.
+async fn locked(id: u64) -> laravel::Result<User> {
+    User::query()
+        .filter(User::id.eq(id))
+        .lock_for_update()
+        .first_or_fail()
+        .await
 }

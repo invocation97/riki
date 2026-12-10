@@ -1,3 +1,5 @@
+pub mod removal;
+
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
@@ -44,6 +46,7 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             "has_two_factor": member.two_factor_confirmed_at.is_some(),
             "folders": grants.iter().filter(|grant| grant.user_id == member.id).count(),
             "last_active_at": last.map(|event| event.created_at),
+            "removed_at": member.removed_at,
         }));
     }
 

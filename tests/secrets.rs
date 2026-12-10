@@ -252,25 +252,51 @@ async fn a_variable_is_shown_without_a_reveal(app: Application) -> laravel::Resu
 #[laravel::test]
 async fn a_secret_can_become_a_variable_and_back(app: Application) -> laravel::Result<()> {
     let folder = Folder::factory().create().await?;
-    let secret = Secret::factory()
-        .for_(Secret::page, &page_in(&folder).await?)
-        .create()
-        .await?;
+    let page = page_in(&folder).await?;
     let editor = member_with(&folder, AccessLevel::Editor).await?;
+    let reader = member_with(&folder, AccessLevel::Reader).await?;
 
-    app.put(format!("/secrets/{}", secret.id))
+    let created = app
+        .post(format!("/pages/{}/secrets", page.id))
+        .acting_as(&editor)
+        .json(json!({ "label": "Login URL", "value": "hidden-value" }))
+        .await;
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let url = format!("/secrets/{id}");
+
+    app.put(&url)
         .acting_as(&editor)
         .json(json!({ "kind": "variable", "label": "Login URL" }))
         .await
+        .assert_unprocessable()
+        .assert_invalid(&["value"]);
+    app.put(&url)
+        .acting_as(&editor)
+        .json(json!({ "kind": "variable", "label": "Login URL", "value": "https://example.com" }))
+        .await
         .assert_ok()
-        .assert_json(json!({ "kind": "variable", "value": secret.value.as_str() }));
+        .assert_json(json!({ "kind": "variable", "value": "https://example.com" }));
 
-    app.put(format!("/secrets/{}", secret.id))
+    // The value set while it was a secret stays masked, and can't be put back unrevealed.
+    let versions = app.get(format!("{url}/versions")).acting_as(&reader).await.json();
+    assert_eq!(versions["versions"][0]["value"], "https://example.com");
+    assert_eq!(versions["versions"][1]["value"], serde_json::Value::Null);
+    let hidden = versions["versions"][1]["id"].as_str().unwrap().to_owned();
+    app.post(format!("/secret-versions/{hidden}/restores"))
+        .acting_as(&editor)
+        .await
+        .assert_status(409);
+
+    app.put(&url)
         .acting_as(&editor)
         .json(json!({ "kind": "secret", "label": "Login URL" }))
         .await
         .assert_ok()
         .assert_json(json!({ "kind": "secret", "value": null }));
+    let versions = app.get(format!("{url}/versions")).acting_as(&reader).await.json();
+    assert_eq!(versions["versions"][0]["value"], serde_json::Value::Null);
+
+    app.assert_database_count("audit_events", 3).await;
 
     Ok(())
 }

@@ -242,6 +242,7 @@ pub async fn current_versions(page: &Page) -> laravel::Result<HashMap<Uuid, Uuid
 async fn record_version(secret: &Secret, author: &User) -> laravel::Result<SecretVersion> {
     create!(SecretVersion {
         secret_id: secret.id,
+        kind: secret.kind,
         value: secret.value.clone(),
         created_by_id: author.id,
     })

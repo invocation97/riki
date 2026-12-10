@@ -1,7 +1,8 @@
 use app::actions::invitations::{self, InvitationError};
 use app::mail::TeamInvitation;
-use app::models::{Invitation, Role, User};
+use app::models::{AccessLevel, Folder, FolderGrant, Invitation, Role, User};
 use laravel::mail;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 const SECRET: &str = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
@@ -42,6 +43,7 @@ async fn admins_see_the_team_and_open_invitations(app: Application) -> laravel::
                 .has("has_two_factor")
                 .has("folders")
                 .has("last_active_at")
+                .has("removed_at")
         })
         .has_count("invitations", 2)
         .each("invitations", |invitation| {
@@ -464,4 +466,167 @@ async fn admin_named(name: &str) -> laravel::Result<User> {
         .state(move |user, _| user.name(&name))
         .create()
         .await
+}
+
+fn behind_a_proxy() -> Application {
+    app::testing::configure()
+        .with_env("TRUSTED_PROXIES", "10.0.0.0/8")
+        .create()
+}
+
+#[laravel::test(app = behind_a_proxy)]
+async fn the_audit_log_records_the_address_behind_a_trusted_proxy(app: Application) -> laravel::Result<()> {
+    let _mail = mail::fake();
+
+    app.post("/invitations")
+        .acting_as(&admin().await?)
+        .with_ip([10, 0, 0, 2])
+        .header("x-forwarded-for", "203.0.113.7")
+        .form([("email", "new@example.com"), ("role", "member")])
+        .await
+        .assert_redirect();
+
+    app.assert_database_has("audit_events", json!({ "action": "user_invited", "ip": "203.0.113.7" }))
+        .await;
+
+    Ok(())
+}
+
+const REMOVED: &str = "Your access to Riki was removed. Ask an admin if you need it back.";
+
+#[laravel::test]
+async fn removing_someone_signs_them_out_and_unshares_their_folders(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let member = member().await?;
+    let folder = Folder::factory().create().await?;
+    create!(FolderGrant {
+        folder_id: folder.id,
+        user_id: member.id,
+        level: AccessLevel::Editor
+    })
+    .await?;
+
+    app.post(format!("/users/{}/removal", member.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/users");
+
+    assert!(User::find_or_fail(member.id).await?.removed_at.is_some());
+    app.assert_database_missing("folder_grants", json!({ "user_id": member.id }))
+        .await;
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "user_removed", "actor_id": admin.id, "subject_id": member.id.to_string() }),
+    )
+    .await;
+
+    // A session they already had ends on their next request, and the password alone no longer works.
+    app.get("/")
+        .acting_as(&User::find_or_fail(member.id).await?)
+        .await
+        .assert_redirect_to("/login")
+        .assert_session_has("status", REMOVED)
+        .assert_guest();
+    app.post("/login")
+        .from("/login")
+        .form([("email", member.email.as_str()), ("password", "password")])
+        .await
+        .assert_redirect_back_with_errors(&["email"]);
+
+    app.get(format!("/folders/{}", folder.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("access.candidates", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_login_halfway_through_ends_when_access_is_removed(app: Application) -> laravel::Result<()> {
+    let mut member = member().await?;
+
+    let login = app
+        .post("/login")
+        .form([("email", member.email.as_str()), ("password", "password")])
+        .await;
+    update!(member {
+        removed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    app.post("/two-factor-challenge")
+        .with_cookies_from(&login)
+        .form([("code", "000000")])
+        .await
+        .assert_redirect_to("/login")
+        .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn restoring_access_lets_them_sign_in_again(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let mut member = member().await?;
+    update!(member {
+        removed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    app.delete(format!("/users/{}/removal", member.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/users");
+
+    assert!(User::find_or_fail(member.id).await?.removed_at.is_none());
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "user_restored", "actor_id": admin.id }),
+    )
+    .await;
+    app.get("/")
+        .acting_as(&User::find_or_fail(member.id).await?)
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_admins_remove_access_and_never_their_own(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let member = member().await?;
+
+    app.post(format!("/users/{}/removal", admin.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+    app.post(format!("/users/{}/removal", admin.id))
+        .acting_as(&admin)
+        .await
+        .assert_unprocessable();
+
+    assert!(User::find_or_fail(admin.id).await?.removed_at.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_removed_is_restored_rather_than_invited(app: Application) -> laravel::Result<()> {
+    let _mail = mail::fake();
+    let mut member = member().await?;
+    update!(member {
+        removed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    app.post("/invitations")
+        .acting_as(&admin().await?)
+        .from("/users")
+        .form([("email", member.email.as_str()), ("role", "member")])
+        .await
+        .assert_redirect_back_with_errors(&["email"]);
+
+    Ok(())
 }

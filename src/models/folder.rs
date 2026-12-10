@@ -166,7 +166,7 @@ impl Folder {
             .get()
             .await?
             .into_iter()
-            .filter(|user| user.is_admin() || granted.contains(&user.id))
+            .filter(|user| !user.is_removed() && (user.is_admin() || granted.contains(&user.id)))
             .collect())
     }
 

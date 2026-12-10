@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use laravel::db;
 use laravel::head::{self, Head};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
@@ -17,13 +18,6 @@ const RECENT: u64 = 6;
 pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
     let folders = Folder::visible_to(&user).await?;
     let by_id: HashMap<Uuid, &Folder> = folders.iter().map(|folder| (folder.id, folder)).collect();
-    let folder_ids: Vec<Uuid> = folders.iter().map(|folder| folder.id).collect();
-    let pages = Page::query()
-        .filter(Page::folder_id.is_in(&folder_ids))
-        .filter(Page::deleted_at.is_null())
-        .get()
-        .await?;
-    let page = |id: Uuid| pages.iter().find(|page| page.id == id);
     let place = |page: &Page| {
         by_id.get(&page.folder_id).map(|folder| {
             let above = path_of(folder, &by_id);
@@ -42,6 +36,42 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
         .limit(RECENT * 2)
         .get()
         .await?;
+    let reveals = AuditEvent::query()
+        .filter(AuditEvent::actor_id.eq(user.id))
+        .filter(AuditEvent::action.eq(AuditEventAction::SecretRevealed))
+        .latest(AuditEvent::created_at)
+        .limit(50)
+        .get()
+        .await?;
+    let stars = Star::query()
+        .filter(Star::user_id.eq(user.id))
+        .order_by(Star::created_at)
+        .get()
+        .await?;
+
+    // Only the pages those mention, and only where the user can still open them.
+    let revealed_on = |event: &AuditEvent| -> Option<Uuid> { event.metadata.get("page_id")?.as_str()?.parse().ok() };
+    let wanted: Vec<Uuid> = visits
+        .iter()
+        .map(|visit| visit.page_id)
+        .chain(reveals.iter().filter_map(revealed_on))
+        .chain(stars.iter().map(|star| star.page_id))
+        .collect();
+    let pages = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        Page::query()
+            .filter(Page::id.is_in(&wanted))
+            .filter(Page::deleted_at.is_null())
+            .get()
+            .await?
+    };
+    let page = |id: Uuid| {
+        pages
+            .iter()
+            .find(|page| page.id == id && by_id.contains_key(&page.folder_id))
+    };
+
     let recent: Vec<Value> = visits
         .iter()
         .filter_map(|visit| {
@@ -59,13 +89,6 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
         .take(RECENT as usize)
         .collect();
 
-    let reveals = AuditEvent::query()
-        .filter(AuditEvent::actor_id.eq(user.id))
-        .filter(AuditEvent::action.eq(AuditEventAction::SecretRevealed))
-        .latest(AuditEvent::created_at)
-        .limit(50)
-        .get()
-        .await?;
     let mut seen = Vec::new();
     let revealed: Vec<Value> = reveals
         .iter()
@@ -75,8 +98,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
             first
         })
         .filter_map(|event| {
-            let page_id: Uuid = event.metadata.get("page_id")?.as_str()?.parse().ok()?;
-            let page = page(page_id)?;
+            let page = page(revealed_on(event)?)?;
 
             Some(json!({
                 "secret": event.metadata.get("label"),
@@ -87,11 +109,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
         .take(RECENT as usize)
         .collect();
 
-    let starred: Vec<Value> = Star::query()
-        .filter(Star::user_id.eq(user.id))
-        .order_by(Star::created_at)
-        .get()
-        .await?
+    let starred: Vec<Value> = stars
         .iter()
         .filter_map(|star| {
             let page = page(star.page_id)?;
@@ -104,14 +122,18 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
         .filter(FolderGrant::user_id.eq(user.id))
         .get()
         .await?;
+    let counts =
+        db::query!("SELECT folder_id, count(*) AS total FROM pages WHERE deleted_at IS NULL GROUP BY folder_id")
+            .select_as::<FolderCount>()
+            .await?;
     let shared: Vec<Value> = folders
         .iter()
         .filter(|folder| folder.parent_id.is_none_or(|parent| !by_id.contains_key(&parent)))
         .map(|folder| {
-            let inside = |page: &&Page| {
-                page.folder_id == folder.id
+            let inside = |count: &&FolderCount| {
+                count.folder_id == folder.id
                     || by_id
-                        .get(&page.folder_id)
+                        .get(&count.folder_id)
                         .is_some_and(|other| other.ancestor_ids().contains(&folder.id))
             };
             let level = grants
@@ -124,7 +146,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
                 "id": folder.id,
                 "name": folder.name,
                 "level": level,
-                "pages": pages.iter().filter(inside).count(),
+                "pages": counts.iter().filter(inside).map(|count| count.total).sum::<i64>(),
             })
         })
         .collect();
@@ -132,4 +154,10 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Page> {
     head::merge(Head::new().title("Home"));
 
     Ok(inertia::render("Home", props! { recent, revealed, starred, shared }))
+}
+
+#[derive(db::FromRow)]
+struct FolderCount {
+    folder_id: Uuid,
+    total: i64,
 }

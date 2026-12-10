@@ -55,6 +55,7 @@ pub fn routes(route: &mut Router) {
             resource!(search::{index});
             resource!(trash::{index});
             resource!(users::{index, update});
+            resource!(users::removal::{store, destroy}).single();
             resource!(invitations::{store, destroy});
             resource!(audit_events::{index});
             resource!(audit_exports::{index});

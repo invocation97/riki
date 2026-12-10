@@ -109,7 +109,7 @@ pub(crate) async fn render(
         Some(json!({
             "version_id": version.id,
             "set_at": version.created_at,
-            "value": secret.is_variable().then(|| String::clone(&version.value)),
+            "value": version.is_shown_on(secret).then(|| String::clone(&version.value)),
         }))
     };
 

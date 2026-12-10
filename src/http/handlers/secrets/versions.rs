@@ -40,7 +40,7 @@ pub async fn index(user: Authenticated<User>, secret: Secret) -> laravel::Result
             "created_at": version.created_at,
             "created_by": authors.iter().find(|author| Some(author.id) == version.created_by_id).map(|author| &author.name),
             "is_current": index == 0,
-            "value": secret.is_variable().then(|| String::clone(&version.value)),
+            "value": version.is_shown_on(&secret).then(|| String::clone(&version.value)),
             "revisions": revisions
                 .iter()
                 .filter(|revision| revision.secret_versions.get(&secret.id) == Some(&version.id))

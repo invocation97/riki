@@ -108,7 +108,13 @@ export default function SecretHistoryDialog({ secret, canUpdate, onClose, onRest
                                             key={version.id}
                                             secret={secret}
                                             version={version}
-                                            canRestore={canUpdate && !version.is_current}
+                                            // A variable's masked values were set while it was a secret, and putting one
+                                            // back would show it to every reader without a reveal.
+                                            canRestore={
+                                                canUpdate &&
+                                                !version.is_current &&
+                                                !(secret.kind === 'variable' && version.value === null)
+                                            }
                                             isBusy={busy !== null}
                                             onRestore={() => restore(version)}
                                         />

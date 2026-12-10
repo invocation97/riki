@@ -16,6 +16,13 @@ pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Resu
 
     user.authorize(PagePolicy::update, &page_of(&secret).await?).await?;
 
+    if secret.is_variable() && !version.is_shown_on(&secret) {
+        laravel::abort!(
+            409,
+            "This value was set while it was a secret. Reveal it and enter it as the variable's value instead."
+        );
+    }
+
     secrets::restore_version(&mut secret, &version, &user, Some(request.ip())).await?;
 
     Ok(Json(shown(&secret)))

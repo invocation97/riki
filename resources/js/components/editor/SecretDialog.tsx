@@ -64,6 +64,8 @@ function SecretForm({ request, onClose, onSave }: Props & { request: SecretReque
     const [isSaving, setIsSaving] = useState(false);
     const isNew = request.mode === 'create';
     const isPlaceholder = request.isPlaceholder ?? false;
+    // Readers see a variable's value without a reveal, so a secret's hidden value can't carry over.
+    const needsValue = !isPlaceholder && (isNew || (request.kind === 'secret' && kind === 'variable'));
 
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -76,10 +78,14 @@ function SecretForm({ request, onClose, onSave }: Props & { request: SecretReque
             return;
         }
 
-        if (isNew && !isPlaceholder && value === '') {
+        if (needsValue && value === '') {
             setError({
                 field: 'value',
-                message: kind === 'secret' ? 'Enter the value to keep, or generate one.' : 'Enter the value to keep.',
+                message: !isNew
+                    ? "Enter the variable's value. The secret's value stays hidden, so it isn't carried over."
+                    : kind === 'secret'
+                      ? 'Enter the value to keep, or generate one.'
+                      : 'Enter the value to keep.',
             });
             return;
         }
@@ -146,7 +152,7 @@ function SecretForm({ request, onClose, onSave }: Props & { request: SecretReque
                                     <TextArea
                                         label="Value"
                                         description={
-                                            isNew || request.value !== undefined
+                                            needsValue || request.value !== undefined
                                                 ? undefined
                                                 : 'Leave empty to keep the current value.'
                                         }

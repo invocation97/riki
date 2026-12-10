@@ -1,6 +1,7 @@
 use laravel::db;
 use laravel::errors::Status;
 use laravel::model::{create, update};
+use laravel::str::Uuid;
 
 use crate::actions::pages;
 use crate::models::{Folder, Page, User};
@@ -26,32 +27,37 @@ pub enum TreeError {
 }
 
 pub async fn create(parent: Option<&Folder>, name: &str) -> laravel::Result<Folder> {
-    let (depth, path) = match parent {
-        Some(parent) => (parent.depth + 1, format!("{}{}/", parent.path, parent.id)),
-        None => (0, "/".to_owned()),
-    };
+    let created = db::transaction(async |_| {
+        // The parent as it is now, held still so a move can't change the path this folder takes from it.
+        let parent = match parent {
+            Some(parent) => Some(locked(&[parent.id]).await?.pop().ok_or_else(|| laravel::abort(404))?),
+            None => None,
+        };
+        let (depth, path) = place_under(parent.as_ref());
 
-    if depth > MAX_DEPTH {
-        return Err(TreeError::TooDeep { max: MAX_DEPTH + 1 }.into());
-    }
+        if depth > MAX_DEPTH {
+            return Err(TreeError::TooDeep { max: MAX_DEPTH + 1 }.into());
+        }
 
-    let parent_id = parent.map(|parent| parent.id);
+        let parent_id = parent.map(|parent| parent.id);
 
-    let name_taken = Folder::query()
-        .filter(Folder::parent_id.eq(parent_id))
-        .filter(Folder::name.eq(name))
-        .exists()
-        .await?;
+        let name_taken = Folder::query()
+            .filter(Folder::parent_id.eq(parent_id))
+            .filter(Folder::name.eq(name))
+            .exists()
+            .await?;
 
-    if name_taken {
-        return Err(TreeError::NameTaken { name: name.to_owned() }.into());
-    }
+        if name_taken {
+            return Err(TreeError::NameTaken { name: name.to_owned() }.into());
+        }
 
-    let created = create!(Folder {
-        parent_id,
-        name,
-        depth,
-        path
+        create!(Folder {
+            parent_id,
+            name,
+            depth,
+            path
+        })
+        .await
     })
     .await;
 
@@ -83,45 +89,68 @@ pub async fn rename(folder: &mut Folder, name: &str) -> laravel::Result<()> {
 /// Moves the folder, with everything inside it, under `parent`, or to the top level when there is none.
 /// Access carries downward, so the folder is then open to whoever can open its new parent.
 pub async fn move_to(folder: &mut Folder, parent: Option<&Folder>) -> laravel::Result<()> {
-    if parent.is_some_and(|parent| parent.id == folder.id || parent.ancestor_ids().contains(&folder.id)) {
-        return Err(TreeError::IntoItself.into());
-    }
+    let moved = db::transaction(async |_| {
+        // Both ends as they are now, held still. Two moves at once take turns, so the second sees
+        // where the first put things and can't close a loop.
+        let ids: Vec<Uuid> = std::iter::once(folder.id)
+            .chain(parent.map(|parent| parent.id))
+            .collect();
+        let both = locked(&ids).await?;
+        let current = |id: Uuid| {
+            both.iter()
+                .find(|each| each.id == id)
+                .cloned()
+                .ok_or_else(|| laravel::abort(404))
+        };
+        *folder = current(folder.id)?;
+        let parent = parent.map(|parent| current(parent.id)).transpose()?;
 
-    let (depth, path) = match parent {
-        Some(parent) => (parent.depth + 1, format!("{}{}/", parent.path, parent.id)),
-        None => (0, "/".to_owned()),
-    };
-    let parent_id = parent.map(|parent| parent.id);
-    let inside = format!("{}{}/", folder.path, folder.id);
-    let descendants = Folder::query().filter(Folder::path.starts_with(&inside)).get().await?;
-    let deepest = descendants
-        .iter()
-        .map(|descendant| descendant.depth)
-        .max()
-        .unwrap_or(folder.depth);
-
-    if depth + (deepest - folder.depth) > MAX_DEPTH {
-        return Err(TreeError::TooDeep { max: MAX_DEPTH + 1 }.into());
-    }
-
-    let name_taken = Folder::query()
-        .filter(Folder::parent_id.eq(parent_id))
-        .filter(Folder::name.eq(&folder.name))
-        .filter(Folder::id.ne(folder.id))
-        .exists()
-        .await?;
-
-    if name_taken {
-        return Err(TreeError::NameTaken {
-            name: folder.name.clone(),
+        if parent
+            .as_ref()
+            .is_some_and(|parent| parent.id == folder.id || parent.ancestor_ids().contains(&folder.id))
+        {
+            return Err(TreeError::IntoItself.into());
         }
-        .into());
-    }
 
-    let new_inside = format!("{path}{}/", folder.id);
-    let old_depth = folder.depth;
+        let (depth, path) = place_under(parent.as_ref());
+        let parent_id = parent.map(|parent| parent.id);
+        let inside = format!("{}{}/", folder.path, folder.id);
 
-    db::transaction(async |_| {
+        // Holding everything inside makes a subfolder being added there wait for the move and take
+        // the new path. The lock waits out one added a moment ago, which the read after it then sees.
+        Folder::query()
+            .filter(Folder::path.starts_with(&inside))
+            .lock_for_update()
+            .get()
+            .await?;
+        let descendants = Folder::query().filter(Folder::path.starts_with(&inside)).get().await?;
+        let deepest = descendants
+            .iter()
+            .map(|descendant| descendant.depth)
+            .max()
+            .unwrap_or(folder.depth);
+
+        if depth + (deepest - folder.depth) > MAX_DEPTH {
+            return Err(TreeError::TooDeep { max: MAX_DEPTH + 1 }.into());
+        }
+
+        let name_taken = Folder::query()
+            .filter(Folder::parent_id.eq(parent_id))
+            .filter(Folder::name.eq(&folder.name))
+            .filter(Folder::id.ne(folder.id))
+            .exists()
+            .await?;
+
+        if name_taken {
+            return Err(TreeError::NameTaken {
+                name: folder.name.clone(),
+            }
+            .into());
+        }
+
+        let new_inside = format!("{path}{}/", folder.id);
+        let old_depth = folder.depth;
+
         for mut descendant in descendants {
             let path = format!("{new_inside}{}", &descendant.path[inside.len()..]);
             let depth = depth + (descendant.depth - old_depth);
@@ -129,11 +158,17 @@ pub async fn move_to(folder: &mut Folder, parent: Option<&Folder>) -> laravel::R
             update!(descendant { path, depth }).await?;
         }
 
-        update!(folder { parent_id, depth, path }).await?;
-
-        Ok(())
+        update!(folder { parent_id, depth, path }).await
     })
-    .await
+    .await;
+
+    match moved {
+        Err(error) if db::is_unique_violation(&error) => Err(TreeError::NameTaken {
+            name: folder.name.clone(),
+        }
+        .into()),
+        moved => moved.map(|_| ()),
+    }
 }
 
 pub async fn is_empty(folder: &Folder) -> laravel::Result<bool> {
@@ -150,16 +185,42 @@ pub async fn is_empty(folder: &Folder) -> laravel::Result<bool> {
 /// Only an empty folder can go, so nothing is ever deleted by accident along with it. Pages from it
 /// that are still in the trash would have nowhere to return to, so they're erased with it.
 pub async fn delete(folder: Folder) -> laravel::Result<()> {
-    if !is_empty(&folder).await? {
-        return Err(TreeError::NotEmpty.into());
-    }
-
-    db::transaction(async |_| {
-        Page::query().filter(Page::folder_id.eq(folder.id)).delete().await?;
+    let deleted = db::transaction(async |_| {
+        Page::query()
+            .filter(Page::folder_id.eq(folder.id))
+            .filter(Page::deleted_at.is_not_null())
+            .delete()
+            .await?;
 
         folder.delete().await
     })
-    .await
+    .await;
+
+    // Subfolders and live pages hold on to their folder, so the database refuses while anything is
+    // left, even something added after the page was loaded.
+    match deleted {
+        Err(error) if db::is_foreign_key_violation(&error) => Err(TreeError::NotEmpty.into()),
+        deleted => deleted,
+    }
+}
+
+/// Where a folder goes under `parent`: its depth and the path of ids above it.
+fn place_under(parent: Option<&Folder>) -> (u8, String) {
+    match parent {
+        Some(parent) => (parent.depth + 1, format!("{}{}/", parent.path, parent.id)),
+        None => (0, "/".to_owned()),
+    }
+}
+
+/// The folders as stored now, locked until the transaction ends. Always locked in id order, so two
+/// transactions that want the same folders queue instead of deadlocking.
+async fn locked(ids: &[Uuid]) -> laravel::Result<Vec<Folder>> {
+    Folder::query()
+        .filter(Folder::id.is_in(ids))
+        .order_by(Folder::id)
+        .lock_for_update()
+        .get()
+        .await
 }
 
 pub async fn create_starter(author: &User) -> laravel::Result<Folder> {

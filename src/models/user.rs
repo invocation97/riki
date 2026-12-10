@@ -38,11 +38,17 @@ pub struct User {
     pub two_factor_confirmed_at: Option<Timestamp>,
     #[serde(skip)]
     pub two_factor_last_step: Option<i64>,
+    /// When an admin took away their access. They can't sign in until it's restored.
+    pub removed_at: Option<Timestamp>,
 }
 
 impl User {
     pub fn is_admin(&self) -> bool {
         self.role == Role::Admin
+    }
+
+    pub fn is_removed(&self) -> bool {
+        self.removed_at.is_some()
     }
 }
 

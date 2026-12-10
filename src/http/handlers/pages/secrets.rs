@@ -1,6 +1,6 @@
 use laravel::http::{Created, NoContent};
 use laravel::prelude::*;
-use laravel::validation::ValidRequest;
+use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::secrets;
@@ -48,6 +48,11 @@ pub async fn update(user: Authenticated<User>, input: ValidRequest<SecretChanges
     user.authorize(PagePolicy::update, &page_of(&secret).await?).await?;
 
     let kind = form.kind.unwrap_or(secret.kind);
+
+    // Every reader sees a variable's value, so a secret's hidden value doesn't carry over unrevealed.
+    if secret.kind == SecretKind::Secret && kind == SecretKind::Variable && form.value.is_none() {
+        invalid!(value => "Enter the variable's value. The secret's value stays hidden, so it isn't carried over.");
+    }
 
     secrets::update(
         &mut secret,

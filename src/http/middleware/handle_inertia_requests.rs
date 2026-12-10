@@ -1,8 +1,12 @@
-use laravel::db::{self, col};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use laravel::db;
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 
 use crate::models::{AccessLevel, Folder, FolderGrant, User};
 
@@ -16,16 +20,20 @@ impl inertia::Middleware for HandleInertiaRequests {
         let user: Option<User> = request.user().await?;
 
         // The navigation tree. Nothing is listed until two-factor is set up, since no folder opens before then.
-        let (folders, pages) = match &user {
-            Some(user) if user.two_factor_confirmed_at.is_some() => navigation(user).await?,
-            _ => (Vec::new(), Vec::new()),
-        };
+        // It's built once, and only for a page being rendered: autosaves and searches pass through here too.
+        let reader = user.clone().filter(|user| user.two_factor_confirmed_at.is_some());
+        let tree = Arc::new(OnceCell::new());
+        let (pages_tree, pages_reader) = (tree.clone(), reader.clone());
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
-            folders,
-            nav_pages => pages,
+            folders => inertia::lazy(async move || {
+                Ok::<_, laravel::Error>(built(&tree, reader.as_ref()).await?.folders.clone())
+            }),
+            nav_pages => inertia::lazy(async move || {
+                Ok::<_, laravel::Error>(built(&pages_tree, pages_reader.as_ref()).await?.pages.clone())
+            }),
             auth => json!({
                 "user": user.map(|user| json!({ "id": user.id, "name": user.name, "email": user.email, "role": user.role })),
             }),
@@ -41,10 +49,37 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
+#[derive(Default)]
+struct Navigation {
+    folders: Vec<Value>,
+    pages: Vec<Value>,
+}
+
+async fn built<'a>(tree: &'a OnceCell<Navigation>, reader: Option<&User>) -> laravel::Result<&'a Navigation> {
+    tree.get_or_try_init(async || match reader {
+        Some(reader) => navigation(reader).await,
+        None => Ok(Navigation::default()),
+    })
+    .await
+}
+
+#[derive(db::FromRow)]
+struct NavPage {
+    id: Uuid,
+    title: String,
+    folder_id: Uuid,
+    total: i64,
+}
+
 /// The folder tree with the first few pages of each folder. Only titles are read, never page text.
 /// Each folder carries the user's access to it, so a picker can offer only the places they may add to.
-async fn navigation(user: &User) -> laravel::Result<(Vec<Value>, Vec<Value>)> {
+async fn navigation(user: &User) -> laravel::Result<Navigation> {
     let folders = Folder::visible_to(user).await?;
+
+    if folders.is_empty() {
+        return Ok(Navigation::default());
+    }
+
     let grants = FolderGrant::query()
         .filter(FolderGrant::user_id.eq(user.id))
         .get()
@@ -54,47 +89,50 @@ async fn navigation(user: &User) -> laravel::Result<(Vec<Value>, Vec<Value>)> {
             return Some(AccessLevel::Manager);
         }
 
+        let ancestors = folder.ancestor_ids();
+
         grants
             .iter()
-            .filter(|grant| grant.folder_id == folder.id || folder.ancestor_ids().contains(&grant.folder_id))
+            .filter(|grant| grant.folder_id == folder.id || ancestors.contains(&grant.folder_id))
             .map(|grant| grant.level)
             .max()
     };
+
     let ids: Vec<Uuid> = folders.iter().map(|folder| folder.id).collect();
-    let rows: Vec<(Uuid, String, Uuid)> = db::table("pages")
-        .select(["id", "title", "folder_id"])
-        .filter(col("folder_id").is_in(&ids))
-        .filter(col("deleted_at").is_null())
-        .order_by("position")
-        .order_by("title")
-        .get()
-        .await?;
+    let limit = PAGES_PER_FOLDER as i64;
+    let rows = db::query!(
+        "SELECT id, title, folder_id, total FROM (
+            SELECT id, title, folder_id,
+                row_number() OVER (PARTITION BY folder_id ORDER BY position, title) AS place,
+                count(*) OVER (PARTITION BY folder_id) AS total
+            FROM pages
+            WHERE deleted_at IS NULL AND folder_id IN ({...ids})
+        ) AS ranked
+        WHERE place <= {limit}
+        ORDER BY folder_id, place"
+    )
+    .select_as::<NavPage>()
+    .await?;
+    let totals: HashMap<Uuid, i64> = rows.iter().map(|row| (row.folder_id, row.total)).collect();
 
-    let mut pages = Vec::new();
-    let tree = folders
-        .iter()
-        .map(|folder| {
-            let inside: Vec<_> = rows
-                .iter()
-                .filter(|(_, _, folder_id)| *folder_id == folder.id)
-                .collect();
+    Ok(Navigation {
+        folders: folders
+            .iter()
+            .map(|folder| {
+                let total = totals.get(&folder.id).copied().unwrap_or(0);
 
-            pages.extend(
-                inside
-                    .iter()
-                    .take(PAGES_PER_FOLDER)
-                    .map(|(id, title, folder_id)| json!({ "id": id, "title": title, "folder_id": folder_id })),
-            );
-
-            json!({
-                "id": folder.id,
-                "name": folder.name,
-                "parent_id": folder.parent_id,
-                "more_pages": inside.len().saturating_sub(PAGES_PER_FOLDER),
-                "access": access(folder),
+                json!({
+                    "id": folder.id,
+                    "name": folder.name,
+                    "parent_id": folder.parent_id,
+                    "more_pages": (total - limit).max(0),
+                    "access": access(folder),
+                })
             })
-        })
-        .collect();
-
-    Ok((tree, pages))
+            .collect(),
+        pages: rows
+            .iter()
+            .map(|row| json!({ "id": row.id, "title": row.title, "folder_id": row.folder_id }))
+            .collect(),
+    })
 }

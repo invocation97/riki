@@ -138,3 +138,29 @@ async fn search_finds_pages_by_title_and_by_their_secrets_labels(app: Applicatio
 
     Ok(())
 }
+
+#[laravel::test]
+async fn shared_folders_count_the_pages_inside_them(app: Application) -> laravel::Result<()> {
+    let infrastructure = Folder::factory().create().await?;
+    let aws = Folder::factory().child_of(&infrastructure).create().await?;
+    let elsewhere = Folder::factory().create().await?;
+    Page::factory().for_(Page::folder, &infrastructure).create().await?;
+    Page::factory().for_(Page::folder, &aws).count(2).create().await?;
+    Page::factory().for_(Page::folder, &elsewhere).create().await?;
+    let mut trashed = Page::factory().for_(Page::folder, &aws).create().await?;
+    laravel::model::update!(trashed {
+        deleted_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    app.get("/")
+        .acting_as(&member_with(&infrastructure, AccessLevel::Reader).await?)
+        .await
+        .assert_inertia()
+        .has_count("shared", 1)
+        .equals("shared.0.name", infrastructure.name.as_str())
+        .equals("shared.0.level", "reader")
+        .equals("shared.0.pages", 3);
+
+    Ok(())
+}

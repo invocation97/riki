@@ -27,18 +27,24 @@ pub async fn create() -> laravel::Result<Response> {
     Ok(inertia::render("auth/Login", props! {}).into_response())
 }
 
+pub const ACCESS_REMOVED: &str = "Your access to Riki was removed. Ask an admin if you need it back.";
+
 pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let limit = Limit::per_minute(5);
     let key = format!("login:{}|{}", login.email, login.request().ip());
 
-    rate_limit::check(&key, limit).await??;
+    // Counted before checking, so a burst of parallel guesses can't all slip in under the limit.
+    rate_limit::attempt(&key, limit).await??;
 
     let Some(user) = auth.validate(&login.email, &login.password).await? else {
-        rate_limit::hit(&key, limit).await?;
         invalid!(email => "These credentials do not match our records.");
     };
 
     rate_limit::clear(&key).await?;
+
+    if user.is_removed() {
+        invalid!(email => ACCESS_REMOVED);
+    }
 
     if user.two_factor_confirmed_at.is_none() {
         auth.login(&user).await?;

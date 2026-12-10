@@ -14,6 +14,9 @@ pub enum InvitationError {
     #[error("{email} is already on the team")]
     #[status(422)]
     AlreadyMember { email: String },
+    #[error("{email} had their access removed. Restore it from the Team page instead.")]
+    #[status(422)]
+    Removed { email: String },
     #[error("This invitation has expired. Ask an admin to send a new one.")]
     #[status(410)]
     Expired,
@@ -29,11 +32,16 @@ pub fn hash_token(token: &str) -> String {
 
 /// Returns the invitation with its token, which is never readable again.
 pub async fn invite(inviter: &User, email: &str, role: Role) -> laravel::Result<(Invitation, String)> {
-    if User::query().filter(User::email.eq(email)).exists().await? {
-        return Err(InvitationError::AlreadyMember {
-            email: email.to_owned(),
-        }
-        .into());
+    if let Some(existing) = User::query().filter(User::email.eq(email)).first().await? {
+        let email = email.to_owned();
+
+        let error = if existing.is_removed() {
+            InvitationError::Removed { email }
+        } else {
+            InvitationError::AlreadyMember { email }
+        };
+
+        return Err(error.into());
     }
 
     let token = str::random(48);

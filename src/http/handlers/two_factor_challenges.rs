@@ -35,7 +35,8 @@ pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Chall
     let limit = Limit::per_minute(5);
     let key = format!("two-factor:{}", user.id);
 
-    rate_limit::check(&key, limit).await??;
+    // Counted before checking, so a burst of parallel guesses can't all slip in under the limit.
+    rate_limit::attempt(&key, limit).await??;
 
     let code = filled(form.code);
     let used_recovery_code = code.is_none();
@@ -47,7 +48,6 @@ pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Chall
     };
 
     if !passed {
-        rate_limit::hit(&key, limit).await?;
         invalid!(code => "That code is invalid.");
     }
 
@@ -76,6 +76,7 @@ pub fn begin(session: &Session, user: &User) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Whoever passed the password step in the last few minutes, unless their access was removed since.
 async fn pending_user(session: &Session) -> laravel::Result<Option<User>> {
     let Some(id) = session.get::<u64>("login.user_id") else {
         return Ok(None);
@@ -89,7 +90,7 @@ async fn pending_user(session: &Session) -> laravel::Result<Option<User>> {
         return Ok(None);
     }
 
-    User::find(id).await
+    Ok(User::find(id).await?.filter(|user| !user.is_removed()))
 }
 
 fn filled(value: Option<String>) -> Option<String> {

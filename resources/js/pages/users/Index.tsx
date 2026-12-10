@@ -1,3 +1,4 @@
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Code } from '@astryxdesign/core/Code';
@@ -29,6 +30,8 @@ type Member = {
     /** How many folders were shared with them directly. */
     folders: number;
     last_active_at: string | null;
+    /** When an admin took away their access. They can't sign in until it's restored. */
+    removed_at: string | null;
 };
 
 type Invitation = {
@@ -50,7 +53,7 @@ const ROLE_OPTIONS = [
     { value: 'admin', label: 'Admin', description: 'Opens everything and manages the team' },
 ];
 
-function memberColumns(me: number | undefined): TableColumn<Member>[] {
+function memberColumns(me: number | undefined, onRemove: (member: Member) => void): TableColumn<Member>[] {
     return [
         {
             key: 'name',
@@ -111,6 +114,15 @@ function memberColumns(me: number | undefined): TableColumn<Member>[] {
                     'Never'
                 ),
         },
+        {
+            key: 'actions',
+            header: '',
+            align: 'end',
+            renderCell: (member) =>
+                member.id !== me && (
+                    <Button label="Remove access" variant="ghost" size="sm" onClick={() => onRemove(member)} />
+                ),
+        },
     ];
 }
 
@@ -142,6 +154,9 @@ function CopyLinkButton({ url }: { url: string }) {
 
 export default function Index({ users, invitations }: Props) {
     const [isInviting, setIsInviting] = useState(false);
+    const [removing, setRemoving] = useState<Member | null>(null);
+    const members = users.filter((member) => member.removed_at === null);
+    const removed = users.filter((member) => member.removed_at !== null);
     const { invitation: sent } = usePage().flash;
     const { auth } = usePage().props;
 
@@ -152,7 +167,7 @@ export default function Index({ users, invitations }: Props) {
         >
             <PageHeading
                 title="Team"
-                description={`${users.length} ${users.length === 1 ? 'member' : 'members'}. Admins see every folder. Members see only the folders shared with them.`}
+                description={`${members.length} ${members.length === 1 ? 'member' : 'members'}. Admins see every folder. Members see only the folders shared with them.`}
             />
             <VStack gap={8}>
                 {sent && (
@@ -167,7 +182,7 @@ export default function Index({ users, invitations }: Props) {
                     </Banner>
                 )}
 
-                <Table data={users} columns={memberColumns(auth.user?.id)} idKey="id" />
+                <Table data={members} columns={memberColumns(auth.user?.id, setRemoving)} idKey="id" />
 
                 {invitations.length > 0 && (
                     <VStack gap={2}>
@@ -214,7 +229,67 @@ export default function Index({ users, invitations }: Props) {
                         </List>
                     </VStack>
                 )}
+
+                {removed.length > 0 && (
+                    <VStack gap={2}>
+                        <Heading level={5} accessibilityLevel={2}>
+                            Access removed
+                        </Heading>
+                        <List hasDividers edge="flush">
+                            {removed.map((member) => (
+                                <ListItem
+                                    key={member.id}
+                                    label={
+                                        <Text>
+                                            <Text type="label">{member.name}</Text>
+                                            <Text color="secondary"> · {member.email}</Text>
+                                        </Text>
+                                    }
+                                    endContent={
+                                        <HStack gap={3} vAlign="center">
+                                            <Text type="supporting">
+                                                Removed {formatDate(member.removed_at as string)}
+                                            </Text>
+                                            <Button
+                                                label="Restore access"
+                                                variant="secondary"
+                                                size="sm"
+                                                clickAction={() =>
+                                                    new Promise<void>((resolve) =>
+                                                        router.delete(`/users/${member.id}/removal`, {
+                                                            preserveScroll: true,
+                                                            onFinish: () => resolve(),
+                                                        }),
+                                                    )
+                                                }
+                                            />
+                                        </HStack>
+                                    }
+                                />
+                            ))}
+                        </List>
+                    </VStack>
+                )}
             </VStack>
+
+            <AlertDialog
+                isOpen={removing !== null}
+                onOpenChange={(isOpen) => !isOpen && setRemoving(null)}
+                title={`Remove ${removing?.name}'s access?`}
+                description={`They're signed out right away and can't sign in again. Folders shared with them are unshared, so restoring their access later doesn't reopen them. Their name stays on what they wrote and did.`}
+                actionLabel="Remove access"
+                onAction={() =>
+                    removing &&
+                    router.post(
+                        `/users/${removing.id}/removal`,
+                        {},
+                        {
+                            preserveScroll: true,
+                            onFinish: () => setRemoving(null),
+                        },
+                    )
+                }
+            />
 
             <FormDialog
                 isOpen={isInviting}
