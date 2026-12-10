@@ -4,11 +4,14 @@ use laravel::prelude::*;
 use crate::http::handlers::audit_events::{Described, Filters, matching};
 use crate::models::{TeamPolicy, User};
 
-/// Every event the audit log's filters select, as a spreadsheet.
+/// The most events one export holds, so it's built in memory without running the server dry.
+pub const MOST: u64 = 50_000;
+
+/// The newest events the audit log's filters select, up to `MOST`, as a spreadsheet.
 pub async fn index(user: Authenticated<User>, Query(filters): Query<Filters>) -> laravel::Result<Download> {
     user.authorize(TeamPolicy::manage, ()).await?;
 
-    let events = matching(&filters).get().await?;
+    let events = matching(&filters).limit(MOST).get().await?;
     let users = User::query().get().await?;
     let described = Described::load(&events, &users).await?;
     let mut csv = String::from("When (UTC),Who,Event,On,Detail,IP\n");
@@ -30,9 +33,10 @@ pub async fn index(user: Authenticated<User>, Query(filters): Query<Filters>) ->
     Ok(Download::new("riki-audit-log.csv", csv))
 }
 
-/// A CSV cell. A leading =, +, - or @ is defused, so a spreadsheet never runs a cell as a formula.
+/// A CSV cell. A leading =, +, -, @, tab or carriage return is defused, so a spreadsheet never runs
+/// a cell as a formula.
 fn quoted(cell: &str) -> String {
-    let safe = if cell.starts_with(['=', '+', '-', '@']) {
+    let safe = if cell.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{cell}")
     } else {
         cell.to_owned()

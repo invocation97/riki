@@ -1,6 +1,7 @@
+use app::actions::audit;
 use app::actions::invitations::{self, InvitationError};
 use app::mail::TeamInvitation;
-use app::models::{AccessLevel, Folder, FolderGrant, Invitation, Role, User};
+use app::models::{AccessLevel, AuditEventAction, Folder, FolderGrant, Invitation, Role, User};
 use laravel::mail;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -364,12 +365,12 @@ async fn admins_read_the_audit_log(app: Application) -> laravel::Result<()> {
         .await
         .assert_inertia()
         .component("audit_events/Index")
-        .has_count("events", 1)
+        .has_count("events.data", 1)
         .equals("total", 1)
-        .equals("events.0.action", "user_invited")
-        .equals("events.0.what", "Sent invitation")
-        .equals("events.0.actor", admin.name.as_str())
-        .equals("events.0.subject", "new@example.com");
+        .equals("events.data.0.action", "user_invited")
+        .equals("events.data.0.what", "Sent invitation")
+        .equals("events.data.0.actor", admin.name.as_str())
+        .equals("events.data.0.subject", "new@example.com");
 
     app.get("/audit-events")
         .acting_as(&member().await?)
@@ -433,19 +434,19 @@ async fn the_audit_log_filters_by_kind_person_and_text(app: Application) -> lara
         .acting_as(&admin)
         .await
         .assert_inertia()
-        .has_count("events", 1)
-        .equals("events.0.subject", "second@example.com");
+        .has_count("events.data", 1)
+        .equals("events.data.0.subject", "second@example.com");
     app.get("/audit-events?q=first")
         .acting_as(&admin)
         .await
         .assert_inertia()
-        .has_count("events", 1)
-        .equals("events.0.subject", "first@example.com");
+        .has_count("events.data", 1)
+        .equals("events.data.0.subject", "first@example.com");
     app.get("/audit-events?kind=logins")
         .acting_as(&admin)
         .await
         .assert_inertia()
-        .has_count("events", 0);
+        .has_count("events.data", 0);
 
     let export = app.get("/audit-exports?kind=access").acting_as(&admin).await;
     export.assert_ok();
@@ -627,6 +628,51 @@ async fn someone_removed_is_restored_rather_than_invited(app: Application) -> la
         .form([("email", member.email.as_str()), ("role", "member")])
         .await
         .assert_redirect_back_with_errors(&["email"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_export_never_hands_a_spreadsheet_a_formula(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    audit::record(
+        &admin,
+        AuditEventAction::UserInvited,
+        ("invitation", "1".into()),
+        json!({ "email": "\t=HYPERLINK(\"https://evil.test\")" }),
+        None,
+    )
+    .await?;
+
+    let csv = app.get("/audit-exports").acting_as(&admin).await.text();
+
+    assert!(csv.contains("\"'\t=HYPERLINK(\"\"https://evil.test\"\")\""));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_audit_log_shows_the_newest_events_first_and_counts_them_all(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+
+    for number in 0..60 {
+        audit::record(
+            &admin,
+            AuditEventAction::UserInvited,
+            ("invitation", number.to_string()),
+            json!({ "email": format!("person{number}@example.com") }),
+            None,
+        )
+        .await?;
+    }
+
+    app.get("/audit-events")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("events.data", 50)
+        .equals("total", 60)
+        .equals("events.data.0.subject", "person59@example.com");
 
     Ok(())
 }

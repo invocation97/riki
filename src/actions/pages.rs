@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 use laravel::db::{self, Json};
 use laravel::errors::Status;
 use laravel::model::{create, update};
+use laravel::str::Uuid;
 use laravel::time::{Dates, ToSpan};
 use serde_json::json;
 
@@ -129,6 +131,14 @@ pub async fn save(page: &mut Page, revision: i32, title: &str, body: &str, edito
 /// Writes the page as it stands into its history, along with the value each of its secrets holds.
 pub async fn record_revision(page: &Page) -> laravel::Result<PageRevision> {
     let secret_versions = secrets::current_versions(page).await?;
+    let before = PageRevision::query()
+        .filter(PageRevision::page_id.eq(page.id))
+        .filter(PageRevision::number.lt(page.revision))
+        .order_by(PageRevision::number.desc())
+        .first()
+        .await?;
+    let labels = secrets::labels(page.id).await?;
+    let summary = summarize(&page.title, &page.body, &secret_versions, before.as_ref(), &labels);
 
     create!(PageRevision {
         page_id: page.id,
@@ -137,8 +147,70 @@ pub async fn record_revision(page: &Page) -> laravel::Result<PageRevision> {
         body: page.body.clone(),
         secret_versions: Json(secret_versions),
         created_by_id: page.updated_by_id,
+        summary,
     })
     .await
+}
+
+/// What a save did, in a few words: "Renamed from “Prod DB”, changed Superuser password". Worked out
+/// when the save is written, so the history list never needs every version's text.
+pub fn summarize(
+    title: &str,
+    body: &str,
+    secret_versions: &HashMap<Uuid, Uuid>,
+    before: Option<&PageRevision>,
+    labels: &HashMap<Uuid, String>,
+) -> String {
+    let Some(before) = before else {
+        return "Created the page".to_owned();
+    };
+
+    let label = |secret: &Uuid| labels.get(secret).map_or("a secret", String::as_str);
+    let mut parts = Vec::new();
+
+    if title != before.title {
+        parts.push(format!("renamed from \u{201c}{}\u{201d}", before.title));
+    }
+
+    let referenced_before = secrets::references(&before.body);
+
+    for secret in secrets::references(body) {
+        if !referenced_before.contains(&secret) {
+            parts.push(format!("added {}", label(&secret)));
+        } else if secret_versions.get(&secret) != before.secret_versions.get(&secret) {
+            parts.push(format!("changed {}", label(&secret)));
+        }
+    }
+
+    for secret in &referenced_before {
+        if !body.contains(&secret.to_string()) {
+            parts.push(format!("removed {}", label(secret)));
+        }
+    }
+
+    if strip_secrets(body) != strip_secrets(&before.body) {
+        parts.push("edited text".to_owned());
+    }
+
+    if parts.is_empty() {
+        return "Saved without changes".to_owned();
+    }
+
+    let joined = parts.join(", ");
+    let mut letters = joined.chars();
+
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
+/// The text without its secret lines, so adding a secret alone doesn't count as editing the text.
+fn strip_secrets(body: &str) -> String {
+    body.lines()
+        .filter(|line| !line.trim().starts_with("{{secret "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Saves an earlier revision's text as the newest one, so the text it replaces stays in the history too.

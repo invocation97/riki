@@ -267,7 +267,14 @@ export default function Show({ folder, ancestors, children, pages, can, access, 
                 isOpen={isDeleting}
                 onOpenChange={setIsDeleting}
                 title={`Delete the folder “${folder.name}”?`}
-                description={`The folder is empty, so nothing else is deleted. Pages from it still in the trash are erased for good, and the ${audience.count} ${audience.count === 1 ? 'person' : 'people'} who could open it lose that access. This can’t be undone.`}
+                description={[
+                    'The folder is empty, so nothing else is deleted.',
+                    `The ${audience.count} ${audience.count === 1 ? 'person' : 'people'} who could open it lose that access.`,
+                    audience.is_admin
+                        ? 'Pages from it still in the trash are erased for good.'
+                        : 'While pages from it are still in the trash, only an admin can delete it.',
+                    'This can’t be undone.',
+                ].join(' ')}
                 actionLabel="Delete folder"
                 onAction={deleteFolder}
             />

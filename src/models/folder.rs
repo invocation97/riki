@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::{
     Enum,
     auth::{Access, policy},
@@ -121,6 +123,16 @@ impl Folder {
     /// Every folder the user may open, outermost first. Access carries downward, so a grant
     /// on a folder also reveals everything beneath it.
     pub async fn visible_to(user: &User) -> laravel::Result<Vec<Folder>> {
+        Ok(Self::levels_for(user)
+            .await?
+            .into_iter()
+            .map(|(folder, _)| folder)
+            .collect())
+    }
+
+    /// Every folder the user may open with their access to it, outermost first, from one read of
+    /// the folders and one of their grants: a list can check each item without asking the database.
+    pub async fn levels_for(user: &User) -> laravel::Result<Vec<(Folder, AccessLevel)>> {
         let folders = Folder::query()
             .order_by(Folder::depth)
             .order_by(Folder::position)
@@ -129,21 +141,31 @@ impl Folder {
             .await?;
 
         if user.is_admin() {
-            return Ok(folders);
+            return Ok(folders
+                .into_iter()
+                .map(|folder| (folder, AccessLevel::Manager))
+                .collect());
         }
 
-        let granted: Vec<Uuid> = FolderGrant::query()
+        let granted: HashMap<Uuid, AccessLevel> = FolderGrant::query()
             .filter(FolderGrant::user_id.eq(user.id))
             .get()
             .await?
             .into_iter()
-            .map(|grant| grant.folder_id)
+            .map(|grant| (grant.folder_id, grant.level))
             .collect();
 
         Ok(folders
             .into_iter()
-            .filter(|folder| {
-                granted.contains(&folder.id) || folder.ancestor_ids().iter().any(|id| granted.contains(id))
+            .filter_map(|folder| {
+                let level = folder
+                    .ancestor_ids()
+                    .iter()
+                    .chain([&folder.id])
+                    .filter_map(|id| granted.get(id).copied())
+                    .max()?;
+
+                Some((folder, level))
             })
             .collect())
     }

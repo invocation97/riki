@@ -40,19 +40,15 @@ pub async fn index(user: Authenticated<User>, Query(search): Query<Search>) -> l
         pages.sort_by_key(|page| visited.iter().position(|id| *id == page.id));
         pages
     } else {
-        let labelled: Vec<Uuid> = Secret::query()
+        let labelled = Secret::query()
             .filter(Secret::label.contains(q))
             .filter(Secret::deleted_at.is_null())
-            .get()
-            .await?
-            .iter()
-            .map(|secret| secret.page_id)
-            .collect();
+            .select_column(Secret::page_id);
 
         Page::query()
             .filter(Page::folder_id.is_in(&ids))
             .filter(Page::deleted_at.is_null())
-            .filter(Page::title.contains(q) | Page::id.is_in(&labelled))
+            .filter(Page::title.contains(q) | Page::id.is_in(labelled))
             .order_by(Page::title)
             .limit(LIMIT)
             .get()

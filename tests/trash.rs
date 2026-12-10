@@ -55,9 +55,9 @@ async fn a_deleted_page_goes_to_the_trash(app: Application) -> laravel::Result<(
         .await
         .assert_inertia()
         .component("trash/Index")
-        .has_count("pages", 1)
-        .equals("pages.0.title", page.title.as_str())
-        .equals("pages.0.deleted_by", editor.name.as_str());
+        .has_count("pages.data", 1)
+        .equals("pages.data.0.title", page.title.as_str())
+        .equals("pages.data.0.deleted_by", editor.name.as_str());
     app.assert_database_count("secrets", 1).await;
     app.assert_database_has(
         "audit_events",
@@ -82,7 +82,7 @@ async fn an_editor_restores_a_page_from_the_trash(app: Application) -> laravel::
         .acting_as(&reader)
         .await
         .assert_inertia()
-        .has_count("pages", 0);
+        .has_count("pages.data", 0);
     app.post(format!("/pages/{}/restores", page.id))
         .acting_as(&reader)
         .await
@@ -125,20 +125,34 @@ async fn a_page_left_in_the_trash_is_erased(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
-async fn a_folder_with_only_trashed_pages_can_be_deleted(app: Application) -> laravel::Result<()> {
+async fn only_an_admin_erases_trashed_pages_by_deleting_their_folder(app: Application) -> laravel::Result<()> {
     let folder = Folder::factory().create().await?;
     let page = page_in(&folder).await?;
     let manager = member_with(&folder, AccessLevel::Manager).await?;
+    let admin = User::factory().admin().with_two_factor(SECRET).create().await?;
 
     app.delete(format!("/pages/{}", page.id)).acting_as(&manager).await;
 
+    // A manager can't cut the trash period short, so the page's history stays until it's erased.
     app.delete(format!("/folders/{}", folder.id))
         .acting_as(&manager)
+        .from(&format!("/folders/{}", folder.id))
+        .await
+        .assert_redirect_back_with_errors(&["name"]);
+    app.assert_database_count("pages", 1).await;
+
+    app.delete(format!("/folders/{}", folder.id))
+        .acting_as(&admin)
         .await
         .assert_redirect();
 
     app.assert_database_count("folders", 0).await;
     app.assert_database_count("pages", 0).await;
+    app.assert_database_has(
+        "audit_events",
+        json!({ "action": "folder_deleted", "metadata": { "folder": folder.name, "erased_pages": 1 } }),
+    )
+    .await;
 
     Ok(())
 }

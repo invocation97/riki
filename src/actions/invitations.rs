@@ -1,3 +1,4 @@
+use laravel::cache;
 use laravel::errors::Status;
 use laravel::hash::Password;
 use laravel::model::{create, update};
@@ -46,8 +47,18 @@ pub async fn invite(inviter: &User, email: &str, role: Role) -> laravel::Result<
 
     let token = str::random(48);
 
-    let invitation = db::transaction(async |_| {
-        // Inviting someone again replaces the earlier invitation, so only the newest link works.
+    // Inviting someone again replaces the earlier invitation, so only the newest link works. Invitations
+    // to one address take turns, so two admins inviting it at once both succeed, the later one winning.
+    let invitation = cache::lock(&format!("invitation:{email}"), 30.seconds())?
+        .block(10.seconds())
+        .get(async || replace_pending(inviter, email, role, &token).await)
+        .await?;
+
+    Ok((invitation, token))
+}
+
+async fn replace_pending(inviter: &User, email: &str, role: Role, token: &str) -> laravel::Result<Invitation> {
+    db::transaction(async |_| {
         Invitation::query()
             .filter(Invitation::email.eq(email))
             .filter(Invitation::accepted_at.is_null())
@@ -57,15 +68,13 @@ pub async fn invite(inviter: &User, email: &str, role: Role) -> laravel::Result<
         create!(Invitation {
             email,
             role,
-            token_hash: hash_token(&token),
+            token_hash: hash_token(token),
             invited_by_id: inviter.id,
             expires_at: laravel::now().plus(VALID_FOR_DAYS.days()).timestamp(),
         })
         .await
     })
-    .await?;
-
-    Ok((invitation, token))
+    .await
 }
 
 pub async fn find_by_token(token: &str) -> laravel::Result<Option<Invitation>> {

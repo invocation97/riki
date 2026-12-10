@@ -1,14 +1,18 @@
+use std::collections::HashMap;
+
+use laravel::db;
 use laravel::head::{self, Head};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
+use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::audit;
 use crate::actions::folders::{self, TreeError};
 use crate::http::handlers::dashboard;
-use crate::models::{AuditEventAction, Folder, FolderGrant, FolderPolicy, Page, PagePolicy, Secret, SecretKind, User};
+use crate::models::{AuditEventAction, Folder, FolderGrant, FolderPolicy, PagePolicy, User};
 
 pub mod audience;
 pub mod grants;
@@ -39,31 +43,28 @@ pub async fn show(user: Authenticated<User>, folder: Folder) -> laravel::Result<
         .order_by(Folder::name)
         .get()
         .await?;
-    let below = Folder::query()
-        .filter(Folder::path.starts_with(format!("{}{}/", folder.path, folder.id)))
-        .get()
-        .await?;
-    let below_ids: Vec<Uuid> = below.iter().map(|each| each.id).collect();
-    let nested_pages = Page::query()
-        .filter(Page::folder_id.is_in(&below_ids))
-        .filter(Page::deleted_at.is_null())
-        .get()
-        .await?;
-
-    let pages = Page::query()
-        .filter(Page::folder_id.eq(folder.id))
-        .filter(Page::deleted_at.is_null())
-        .order_by(Page::position)
-        .order_by(Page::title)
-        .get()
-        .await?;
-    let page_ids: Vec<Uuid> = pages.iter().map(|page| page.id).collect();
-    let secrets = Secret::query()
-        .filter(Secret::page_id.is_in(&page_ids))
-        .filter(Secret::kind.eq(SecretKind::Secret))
-        .filter(Secret::deleted_at.is_null())
-        .get()
-        .await?;
+    let folder_id = folder.id;
+    // Live pages anywhere inside each subfolder.
+    let nested: HashMap<Uuid, i64> = db::query!(
+        "SELECT child.id, count(page.id) AS total FROM folders child \
+         JOIN folders inside ON inside.id = child.id OR inside.path LIKE child.path || child.id || '/%' \
+         JOIN pages page ON page.folder_id = inside.id AND page.deleted_at IS NULL \
+         WHERE child.parent_id = {folder_id} GROUP BY child.id"
+    )
+    .select_as::<Count>()
+    .await?
+    .into_iter()
+    .map(|count| (count.id, count.total))
+    .collect();
+    let pages = db::query!(
+        "SELECT page.id, page.title, page.updated_at, page.updated_by_id, \
+         (SELECT count(*) FROM secrets secret WHERE secret.page_id = page.id \
+          AND secret.kind = 'secret' AND secret.deleted_at IS NULL) AS secrets \
+         FROM pages page WHERE page.folder_id = {folder_id} AND page.deleted_at IS NULL \
+         ORDER BY page.position, page.title"
+    )
+    .select_as::<Listed>()
+    .await?;
     let editors = User::query()
         .filter(User::id.is_in(pages.iter().filter_map(|page| page.updated_by_id).collect::<Vec<_>>()))
         .get()
@@ -100,26 +101,36 @@ pub async fn show(user: Authenticated<User>, folder: Folder) -> laravel::Result<
                 "level": level,
                 "is_admin": user.is_admin(),
             }),
-            children => children.iter().map(|child| {
-                let pages = nested_pages
-                    .iter()
-                    .filter(|page| {
-                        page.folder_id == child.id
-                            || below.iter().any(|each| each.id == page.folder_id && each.ancestor_ids().contains(&child.id))
-                    })
-                    .count();
-
-                json!({ "id": child.id, "name": child.name, "pages": pages })
-            }).collect::<Vec<_>>(),
+            children => children.iter().map(|child| json!({
+                "id": child.id,
+                "name": child.name,
+                "pages": nested.get(&child.id).copied().unwrap_or(0),
+            })).collect::<Vec<_>>(),
             pages => pages.iter().map(|page| json!({
                 "id": page.id,
                 "title": page.title,
-                "secrets": secrets.iter().filter(|secret| secret.page_id == page.id).count(),
+                "secrets": page.secrets,
                 "updated_at": page.updated_at,
                 "updated_by": editors.iter().find(|editor| Some(editor.id) == page.updated_by_id).map(|editor| &editor.name),
             })).collect::<Vec<_>>(),
         },
     ))
+}
+
+#[derive(db::FromRow)]
+struct Count {
+    id: Uuid,
+    total: i64,
+}
+
+/// A page as its folder lists it: no text, and its secrets only counted.
+#[derive(db::FromRow)]
+struct Listed {
+    id: Uuid,
+    title: String,
+    updated_at: Timestamp,
+    updated_by_id: Option<u64>,
+    secrets: i64,
 }
 
 pub async fn store(user: Authenticated<User>, input: ValidRequest<NewFolder>) -> laravel::Result<Redirect> {
@@ -189,19 +200,16 @@ pub async fn destroy(user: Authenticated<User>, folder: Folder, request: Request
     let parent_id = folder.parent_id;
     let (folder_id, name) = (folder.id, folder.name.clone());
 
-    if let Err(error) = folders::delete(folder).await {
-        if error.is::<TreeError>() {
-            invalid!(name => error.to_string());
-        }
-
-        return Err(error);
-    }
+    let erased = match folders::delete(folder, user.is_admin()).await {
+        Err(error) if error.is::<TreeError>() => invalid!(name => error.to_string()),
+        erased => erased?,
+    };
 
     audit::record(
         &user,
         AuditEventAction::FolderDeleted,
         ("folder", folder_id.to_string()),
-        json!({ "folder": name }),
+        json!({ "folder": name, "erased_pages": erased }),
         Some(request.ip()),
     )
     .await?;

@@ -216,27 +216,44 @@ pub async fn reveal_version(
 /// The newest version of each secret the page's text shows, by secret. A secret the text left out
 /// isn't part of what the page says, even while it waits to be put back.
 pub async fn current_versions(page: &Page) -> laravel::Result<HashMap<Uuid, Uuid>> {
-    let ids: Vec<Uuid> = Secret::query()
-        .filter(Secret::page_id.eq(page.id))
-        .filter(Secret::id.is_in(references(&page.body)))
-        .get()
-        .await?
-        .iter()
-        .map(|secret| secret.id)
-        .collect();
+    let referenced = references(&page.body);
 
-    let versions = SecretVersion::query()
-        .filter(SecretVersion::secret_id.is_in(&ids))
-        .order_by(SecretVersion::created_at)
-        .order_by(SecretVersion::id)
-        .get()
+    if referenced.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    // Only ids: loading the versions themselves would decrypt every value the page's secrets ever held.
+    let page_id = page.id;
+    let newest = db::query!(
+        "SELECT DISTINCT ON (secret_id) secret_id, id FROM secret_versions \
+         WHERE secret_id IN (SELECT id FROM secrets WHERE page_id = {page_id} AND id IN ({...referenced})) \
+         ORDER BY secret_id, created_at DESC, id DESC"
+    )
+    .select_as::<NewestVersion>()
+    .await?;
+
+    Ok(newest.into_iter().map(|row| (row.secret_id, row.id)).collect())
+}
+
+#[derive(db::FromRow)]
+struct NewestVersion {
+    secret_id: Uuid,
+    id: Uuid,
+}
+
+/// Each of the page's secrets' labels, deleted ones included, without decrypting a single value.
+pub async fn labels(page_id: Uuid) -> laravel::Result<HashMap<Uuid, String>> {
+    let labels = db::query!("SELECT id, label FROM secrets WHERE page_id = {page_id}")
+        .select_as::<Label>()
         .await?;
 
-    // Ordered oldest first, so each secret ends up with its newest version.
-    Ok(versions
-        .into_iter()
-        .map(|version| (version.secret_id, version.id))
-        .collect())
+    Ok(labels.into_iter().map(|row| (row.id, row.label)).collect())
+}
+
+#[derive(db::FromRow)]
+struct Label {
+    id: Uuid,
+    label: String,
 }
 
 async fn record_version(secret: &Secret, author: &User) -> laravel::Result<SecretVersion> {

@@ -75,6 +75,9 @@ pub struct PageRevision {
     pub created_at: Timestamp,
     /// The earlier revision this one brought back, when it was a restore.
     pub restored_from: Option<i32>,
+    /// What this save did, in a few words, worked out when it was written.
+    #[default]
+    pub summary: String,
 
     #[belongs_to]
     pub page: BelongsTo<Page>,

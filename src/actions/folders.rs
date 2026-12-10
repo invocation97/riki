@@ -20,6 +20,11 @@ pub enum TreeError {
     #[error("Move or delete what's inside this folder first")]
     #[status(422)]
     NotEmpty,
+    #[error(
+        "Pages from this folder are still in the trash. An admin can delete it now, or it can go once the trash erases them."
+    )]
+    #[status(422)]
+    TrashNotEmpty,
 
     #[error("A folder can't go inside itself")]
     #[status(422)]
@@ -115,15 +120,20 @@ pub async fn move_to(folder: &mut Folder, parent: Option<&Folder>) -> laravel::R
         let (depth, path) = place_under(parent.as_ref());
         let parent_id = parent.map(|parent| parent.id);
         let inside = format!("{}{}/", folder.path, folder.id);
+        // Paths hold only ids and slashes, so a case-sensitive prefix is exact, and it can use the path index.
+        let everything_inside = format!("{inside}%");
 
         // Holding everything inside makes a subfolder being added there wait for the move and take
         // the new path. The lock waits out one added a moment ago, which the read after it then sees.
         Folder::query()
-            .filter(Folder::path.starts_with(&inside))
+            .filter(Folder::path.like_case_sensitive(&everything_inside))
             .lock_for_update()
             .get()
             .await?;
-        let descendants = Folder::query().filter(Folder::path.starts_with(&inside)).get().await?;
+        let descendants = Folder::query()
+            .filter(Folder::path.like_case_sensitive(&everything_inside))
+            .get()
+            .await?;
         let deepest = descendants
             .iter()
             .map(|descendant| descendant.depth)
@@ -184,15 +194,23 @@ pub async fn is_empty(folder: &Folder) -> laravel::Result<bool> {
 
 /// Only an empty folder can go, so nothing is ever deleted by accident along with it. Pages from it
 /// that are still in the trash would have nowhere to return to, so they're erased with it.
-pub async fn delete(folder: Folder) -> laravel::Result<()> {
-    let deleted = db::transaction(async |_| {
-        Page::query()
-            .filter(Page::folder_id.eq(folder.id))
-            .filter(Page::deleted_at.is_not_null())
-            .delete()
-            .await?;
+/// Deletes an empty folder and returns how many of its trashed pages were erased with it. Only
+/// `erase_trash` lets that happen: those pages' history would otherwise be kept for the full trash period.
+pub async fn delete(folder: Folder, erase_trash: bool) -> laravel::Result<u64> {
+    let trashed = Page::query()
+        .filter(Page::folder_id.eq(folder.id))
+        .filter(Page::deleted_at.is_not_null());
 
-        folder.delete().await
+    if !erase_trash && trashed.clone().exists().await? {
+        return Err(TreeError::TrashNotEmpty.into());
+    }
+
+    let deleted = db::transaction(async |_| {
+        let erased = if erase_trash { trashed.delete().await? } else { 0 };
+
+        folder.delete().await?;
+
+        Ok(erased)
     })
     .await;
 

@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
+use laravel::db::{self, Json};
 use laravel::head::{self, Head};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
+use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
-use crate::actions::secrets;
 use crate::http::handlers::folders;
 use crate::models::{Folder, Page, PagePolicy, PageRevision, Secret, SecretVersion, User};
 
@@ -44,25 +45,32 @@ pub(crate) async fn render(
     comparison: &Comparison,
 ) -> laravel::Result<inertia::Page> {
     let folder = Folder::find_or_fail(page.folder_id).await?;
-    let revisions = PageRevision::query()
-        .filter(PageRevision::page_id.eq(page.id))
-        .order_by(PageRevision::number.desc())
-        .get()
-        .await?;
-    let find = |number: i32| revisions.iter().find(|each| each.number == number);
-    let current = revisions.first().unwrap_or(selected);
+    let revisions = listed(page.id).await?;
+    let current = revisions.first().map_or(selected.number, |each| each.number);
 
     // With no other end named, an older save is compared with the current one, and the current
     // one with the save before it.
-    let (from, to) = match comparison.to.and_then(find) {
-        Some(other) => (selected, other),
-        None if selected.number == current.number => {
+    let (from, to) = match comparison
+        .to
+        .filter(|to| revisions.iter().any(|each| each.number == *to))
+    {
+        Some(other) => (selected.number, other),
+        None if selected.number == current => {
             let previous = revisions.iter().find(|each| each.number < selected.number);
 
-            (previous.unwrap_or(selected), selected)
+            (previous.map_or(selected.number, |each| each.number), selected.number)
         }
-        None => (selected, current),
+        None => (selected.number, current),
     };
+
+    // Only the two ends of the comparison need their text.
+    let ends = PageRevision::query()
+        .filter(PageRevision::page_id.eq(page.id))
+        .filter(PageRevision::number.is_in([from, to]))
+        .get()
+        .await?;
+    let end = |number: i32| ends.iter().find(|each| each.number == number).unwrap_or(selected);
+    let (from, to) = (end(from), end(to));
 
     let authors = User::query()
         .filter(
@@ -87,10 +95,6 @@ pub(crate) async fn render(
         .order_by(Secret::created_at)
         .get()
         .await?;
-    let labels: HashMap<Uuid, &str> = secrets
-        .iter()
-        .map(|secret| (secret.id, secret.label.as_str()))
-        .collect();
     let version_ids: Vec<Uuid> = [from, to, selected]
         .iter()
         .flat_map(|revision| revision.secret_versions.values().copied())
@@ -137,7 +141,7 @@ pub(crate) async fn render(
                 "title": each.title,
                 "created_at": each.created_at,
                 "created_by": author(each.created_by_id),
-                "summary": summary(each, before, &labels),
+                "summary": each.restored_from.map_or_else(|| each.summary.clone(), |number| format!("Restored version {number}")),
                 "changed_secrets": changed_secrets(each, before),
             })
         })
@@ -151,7 +155,7 @@ pub(crate) async fn render(
             "body": revision.body,
             "created_at": revision.created_at,
             "created_by": author(revision.created_by_id),
-            "is_current": revision.number == current.number,
+            "is_current": revision.number == current,
         })
     };
 
@@ -182,8 +186,31 @@ pub(crate) async fn render(
     ))
 }
 
+/// A save as the history list shows it: everything but its text.
+#[derive(db::FromRow)]
+pub(crate) struct Listed {
+    pub id: Uuid,
+    pub number: i32,
+    title: String,
+    created_at: Timestamp,
+    created_by_id: Option<u64>,
+    restored_from: Option<i32>,
+    summary: String,
+    pub secret_versions: Json<HashMap<Uuid, Uuid>>,
+}
+
+/// Every save of the page, newest first.
+pub(crate) async fn listed(page_id: Uuid) -> laravel::Result<Vec<Listed>> {
+    db::query!(
+        "SELECT id, number, title, created_at, created_by_id, restored_from, summary, secret_versions \
+         FROM page_revisions WHERE page_id = {page_id} ORDER BY number DESC"
+    )
+    .select_as::<Listed>()
+    .await
+}
+
 /// The secrets whose value this save recorded for the first time, or differently from the save before.
-fn changed_secrets(revision: &PageRevision, before: Option<&PageRevision>) -> Vec<Uuid> {
+fn changed_secrets(revision: &Listed, before: Option<&Listed>) -> Vec<Uuid> {
     let Some(before) = before else {
         return Vec::new();
     };
@@ -194,64 +221,4 @@ fn changed_secrets(revision: &PageRevision, before: Option<&PageRevision>) -> Ve
         .filter(|(secret, version)| before.secret_versions.get(secret) != Some(version))
         .map(|(secret, _)| *secret)
         .collect()
-}
-
-/// What a save did, in a few words: "Renamed from “Prod DB”, changed Superuser password".
-fn summary(revision: &PageRevision, before: Option<&PageRevision>, labels: &HashMap<Uuid, &str>) -> String {
-    if let Some(number) = revision.restored_from {
-        return format!("Restored version {number}");
-    }
-
-    let Some(before) = before else {
-        return "Created the page".to_owned();
-    };
-
-    let mut parts = Vec::new();
-
-    if revision.title != before.title {
-        parts.push(format!("renamed from \u{201c}{}\u{201d}", before.title));
-    }
-
-    let referenced_before = secrets::references(&before.body);
-
-    for secret in secrets::references(&revision.body) {
-        let label = labels.get(&secret).copied().unwrap_or("a secret");
-
-        if !referenced_before.contains(&secret) {
-            parts.push(format!("added {label}"));
-        } else if revision.secret_versions.get(&secret) != before.secret_versions.get(&secret) {
-            parts.push(format!("changed {label}"));
-        }
-    }
-
-    for secret in referenced_before {
-        if !revision.body.contains(&secret.to_string()) {
-            let label = labels.get(&secret).copied().unwrap_or("a secret");
-            parts.push(format!("removed {label}"));
-        }
-    }
-
-    if strip_secrets(&revision.body) != strip_secrets(&before.body) {
-        parts.push("edited text".to_owned());
-    }
-
-    if parts.is_empty() {
-        return "Saved without changes".to_owned();
-    }
-
-    let joined = parts.join(", ");
-    let mut letters = joined.chars();
-
-    letters
-        .next()
-        .map(|first| first.to_uppercase().chain(letters).collect())
-        .unwrap_or_default()
-}
-
-/// The text without its secret lines, so adding a secret alone doesn't count as editing the text.
-fn strip_secrets(body: &str) -> String {
-    body.lines()
-        .filter(|line| !line.trim().starts_with("{{secret "))
-        .collect::<Vec<_>>()
-        .join("\n")
 }

@@ -2,7 +2,8 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
-use laravel::{db, prelude::*};
+use laravel::time::ToSpan;
+use laravel::{cache, db, prelude::*};
 
 use crate::actions::folders;
 use crate::http::handlers::two_factor_enrollments;
@@ -27,22 +28,29 @@ pub async fn create() -> laravel::Result<Page> {
 }
 
 pub async fn store(auth: Auth<User>, Valid(form): Valid<NewAdmin>) -> laravel::Result<Redirect> {
-    ensure_first_run().await?;
+    // Two people racing for a fresh install would otherwise both become admins: the second waits
+    // here, then finds the first admin and gets a 404.
+    let user = cache::lock("setup", 30.seconds())?
+        .block(10.seconds())
+        .get(async || {
+            ensure_first_run().await?;
 
-    let user = db::transaction(async |_| {
-        let user = create!(User {
-            name: &form.name,
-            email: &form.email,
-            password: &form.password,
-            role: Role::Admin,
+            db::transaction(async |_| {
+                let user = create!(User {
+                    name: &form.name,
+                    email: &form.email,
+                    password: &form.password,
+                    role: Role::Admin,
+                })
+                .await?;
+
+                folders::create_starter(&user).await?;
+
+                Ok(user)
+            })
+            .await
         })
         .await?;
-
-        folders::create_starter(&user).await?;
-
-        Ok(user)
-    })
-    .await?;
 
     auth.login(&user).await?;
 

@@ -1,8 +1,9 @@
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::http::handlers::pages::revisions::listed;
 use crate::http::handlers::pages::secrets::page_of;
-use crate::models::{PagePolicy, PageRevision, Secret, SecretVersion, User};
+use crate::models::{PagePolicy, Secret, SecretVersion, User};
 
 /// Every value the secret has held, newest first, with the page versions that used each one.
 /// A variable's values come along; a secret's wait to be revealed.
@@ -16,11 +17,8 @@ pub async fn index(user: Authenticated<User>, secret: Secret) -> laravel::Result
         .order_by(SecretVersion::id.desc())
         .get()
         .await?;
-    let revisions = PageRevision::query()
-        .filter(PageRevision::page_id.eq(page.id))
-        .order_by(PageRevision::number)
-        .get()
-        .await?;
+    let mut revisions = listed(page.id).await?;
+    revisions.reverse();
     let authors = User::query()
         .filter(
             User::id.is_in(

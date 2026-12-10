@@ -1,5 +1,5 @@
 use app::actions::folders::{self, MAX_DEPTH, TreeError};
-use app::models::{AccessLevel, Folder, FolderGrant, FolderPolicy, Page, User};
+use app::models::{AccessLevel, Folder, FolderGrant, FolderPolicy, Page, Secret, User};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -776,15 +776,59 @@ async fn changes_to_folders_are_in_the_audit_log(app: Application) -> laravel::R
         .acting_as(&admin)
         .await
         .assert_inertia()
-        .has_count("events", 4)
-        .equals("events.0.what", "Deleted folder")
-        .equals("events.0.subject", "Infrastructure")
-        .equals("events.1.what", "Moved folder")
-        .equals("events.1.detail", "From Company to the top level")
-        .equals("events.2.what", "Renamed folder")
-        .equals("events.2.detail", "Was Infra")
-        .equals("events.3.what", "Created folder")
-        .equals("events.3.detail", "In Company");
+        .has_count("events.data", 4)
+        .equals("events.data.0.what", "Deleted folder")
+        .equals("events.data.0.subject", "Infrastructure")
+        .equals("events.data.1.what", "Moved folder")
+        .equals("events.data.1.detail", "From Company to the top level")
+        .equals("events.data.2.what", "Renamed folder")
+        .equals("events.data.2.detail", "Was Infra")
+        .equals("events.data.3.what", "Created folder")
+        .equals("events.data.3.detail", "In Company");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_folder_counts_the_pages_inside_each_subfolder_and_each_pages_secrets(
+    app: Application,
+) -> laravel::Result<()> {
+    let folder = Folder::factory().create().await?;
+    let child = Folder::factory()
+        .child_of(&folder)
+        .state(|child, _| child.name("A"))
+        .create()
+        .await?;
+    let grandchild = Folder::factory().child_of(&child).create().await?;
+    Folder::factory()
+        .child_of(&folder)
+        .state(|empty, _| empty.name("B"))
+        .create()
+        .await?;
+    let page = Page::factory().for_(Page::folder, &folder).create().await?;
+    Page::factory().for_(Page::folder, &child).create().await?;
+    Page::factory()
+        .for_(Page::folder, &grandchild)
+        .count(2)
+        .create()
+        .await?;
+    let mut trashed = Page::factory().for_(Page::folder, &grandchild).create().await?;
+    update!(trashed {
+        deleted_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+    Secret::factory().for_(Secret::page, &page).count(2).create().await?;
+    Secret::factory().for_(Secret::page, &page).variable().create().await?;
+
+    app.get(format!("/folders/{}", folder.id))
+        .acting_as(&admin().await?)
+        .await
+        .assert_inertia()
+        .equals("children.0.pages", 3)
+        .equals("children.1.pages", 0)
+        .has_count("pages", 1)
+        // Variables aren't secrets, so they aren't counted.
+        .equals("pages.0.secrets", 2);
 
     Ok(())
 }

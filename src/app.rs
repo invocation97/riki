@@ -4,7 +4,7 @@ use laravel::validation::PasswordRule;
 use laravel::{Application, inertia, model};
 
 use crate::config::proxies::TrustedProxies;
-use crate::http::middleware::HandleInertiaRequests;
+use crate::http::middleware::{HandleInertiaRequests, security_headers};
 use crate::models::User;
 use crate::routes;
 
@@ -18,11 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<User>>();
         })
         .with_routing(|routing, _| {
-            routing
-                .web(routes::web::routes)
-                .api(routes::api::routes)
-                .channels(routes::channels::routes)
-                .health("/up");
+            routing.web(routes::web::routes).health("/up");
         })
         .with_middleware(|middleware, config| {
             let proxies = &config.section::<TrustedProxies>().networks;
@@ -31,6 +27,7 @@ pub fn configure() -> ApplicationBuilder {
                 middleware.trust_proxies(proxies);
             }
 
+            middleware.append(security_headers);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });

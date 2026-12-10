@@ -11,7 +11,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { VStack } from '@astryxdesign/core/VStack';
 import { spacingVars } from '@astryxdesign/core/theme/tokens.stylex';
 import { ArrowDownTrayIcon } from '@heroicons/react/24/outline';
-import { router } from '@inertiajs/react';
+import { InfiniteScroll, router } from '@inertiajs/react';
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, useState } from 'react';
 
@@ -42,11 +42,11 @@ interface Filters {
     q: string;
     actor: number | null;
     period: Period;
-    limit: number;
 }
 
 interface Props {
-    events: AuditEvent[];
+    /** The newest page of events; “Load older events” appends the next. */
+    events: { data: AuditEvent[] };
     /** How many events match the filters, beyond the ones listed. */
     total: number;
     filters: Filters;
@@ -69,9 +69,6 @@ const PERIODS: { value: Period; label: string; phrase: string }[] = [
     { value: 'quarter', label: 'Last 90 days', phrase: 'in the last 90 days' },
     { value: 'all', label: 'All time', phrase: 'in all' },
 ];
-
-/** How many more events “Load older events” brings. */
-const STEP = 50;
 
 const styles = stylex.create({
     search: {
@@ -133,7 +130,6 @@ export default function Index({ events, total, filters, people }: Props) {
         if (next.q.trim()) query.q = next.q.trim();
         if (next.actor) query.actor = String(next.actor);
         if (next.period !== 'week') query.period = next.period;
-        if (next.limit !== STEP) query.limit = String(next.limit);
 
         router.get('/audit-events', query, { preserveState: true, preserveScroll: true, replace: true });
     };
@@ -147,7 +143,7 @@ export default function Index({ events, total, filters, people }: Props) {
             return;
         }
 
-        const timer = setTimeout(() => latestVisit.current({ q, limit: STEP }), 300);
+        const timer = setTimeout(() => latestVisit.current({ q }), 300);
 
         return () => clearTimeout(timer);
     }, [q]);
@@ -170,7 +166,7 @@ export default function Index({ events, total, filters, people }: Props) {
                     label="Export CSV"
                     icon={<Icon icon={ArrowDownTrayIcon} />}
                     variant="secondary"
-                    tooltip="Download the events these filters select"
+                    tooltip="Download the events these filters select, the newest 50,000 at most"
                     href={`/audit-exports?${exportQuery}`}
                 />
             }
@@ -182,7 +178,7 @@ export default function Index({ events, total, filters, people }: Props) {
             <VStack gap={4}>
                 <TabList
                     value={filters.kind ?? 'all'}
-                    onChange={(kind) => visit({ kind: kind === 'all' ? null : (kind as Kind), limit: STEP })}
+                    onChange={(kind) => visit({ kind: kind === 'all' ? null : (kind as Kind) })}
                 >
                     {KINDS.map((kind) => (
                         <Tab key={kind.value} value={kind.value} label={kind.label} />
@@ -207,42 +203,49 @@ export default function Index({ events, total, filters, people }: Props) {
                         ]}
                         value={filters.actor ? String(filters.actor) : 'anyone'}
                         hasSearch={people.length > 8}
-                        onChange={(actor) =>
-                            visit({ actor: actor && actor !== 'anyone' ? Number(actor) : null, limit: STEP })
-                        }
+                        onChange={(actor) => visit({ actor: actor && actor !== 'anyone' ? Number(actor) : null })}
                     />
                     <Selector
                         label="Period"
                         isLabelHidden
                         options={PERIODS.map(({ value, label }) => ({ value, label }))}
                         value={filters.period}
-                        onChange={(period) => period && visit({ period: period as Period, limit: STEP })}
+                        onChange={(period) => period && visit({ period: period as Period })}
                     />
                     <Text type="supporting">
-                        {events.length.toLocaleString('en')} of {total.toLocaleString('en')}{' '}
+                        {events.data.length.toLocaleString('en')} of {total.toLocaleString('en')}{' '}
                         {total === 1 ? 'event' : 'events'} {phrase}
                     </Text>
                 </HStack>
-                <Table
-                    data={events}
-                    columns={COLUMNS}
-                    idKey="id"
-                    verticalAlign="top"
-                    emptyState={
-                        <Text color="secondary">
-                            Nothing matches. Try another person, a longer period, or fewer words.
-                        </Text>
+                <InfiniteScroll
+                    data="events"
+                    manual
+                    preserveUrl
+                    next={({ loading, fetch, hasMore }) =>
+                        hasMore && (
+                            <HStack>
+                                <Button
+                                    label="Load older events"
+                                    variant="secondary"
+                                    isLoading={loading}
+                                    onClick={fetch}
+                                />
+                            </HStack>
+                        )
                     }
-                />
-                {events.length < total && (
-                    <HStack>
-                        <Button
-                            label="Load older events"
-                            variant="secondary"
-                            onClick={() => visit({ limit: filters.limit + STEP })}
-                        />
-                    </HStack>
-                )}
+                >
+                    <Table
+                        data={events.data}
+                        columns={COLUMNS}
+                        idKey="id"
+                        verticalAlign="top"
+                        emptyState={
+                            <Text color="secondary">
+                                Nothing matches. Try another person, a longer period, or fewer words.
+                            </Text>
+                        }
+                    />
+                </InfiniteScroll>
             </VStack>
         </AppLayout>
     );

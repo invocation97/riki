@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db::col;
 use laravel::head::{self, Head};
@@ -11,9 +11,8 @@ use serde_json::{Value, json};
 
 use crate::models::{AuditEvent, AuditEventAction, Folder, Page as WikiPage, TeamPolicy, Template, User};
 
-/// How many events a screenful shows; "Load older events" asks for this many more.
-pub const STEP: u64 = 50;
-const MOST: u64 = 2000;
+/// How many events a screenful shows; "Load older events" brings this many more.
+const STEP: u64 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, laravel::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -77,9 +76,6 @@ pub struct Filters {
     q: String,
     actor: Option<u64>,
     period: Option<Period>,
-    #[default = 50]
-    #[validate(min_value(1))]
-    limit: u64,
 }
 
 impl Filters {
@@ -91,27 +87,34 @@ impl Filters {
 pub async fn index(user: Authenticated<User>, Query(filters): Query<Filters>) -> laravel::Result<Page> {
     user.authorize(TeamPolicy::manage, ()).await?;
 
-    let limit = filters.limit.min(MOST);
-    let events = matching(&filters).limit(limit).get().await?;
     let total = matching(&filters).count().await?;
     let users = User::query().order_by(User::name).get().await?;
-    let described = Described::load(&events, &users).await?;
+    let people: Vec<Value> = users
+        .iter()
+        .map(|person| json!({ "id": person.id, "name": person.name }))
+        .collect();
+    let shown_filters = json!({
+        "kind": filters.kind,
+        "q": filters.q,
+        "actor": filters.actor,
+        "period": filters.period(),
+    });
 
     head::merge(Head::new().title("Audit log"));
 
     Ok(inertia::render(
         "audit_events/Index",
         props! {
-            events => events.iter().map(|event| described.row(event)).collect::<Vec<_>>(),
-            total,
-            filters => json!({
-                "kind": filters.kind,
-                "q": filters.q,
-                "actor": filters.actor,
-                "period": filters.period(),
-                "limit": limit,
+            // Each "Load older events" picks up after the last event shown, so nothing is read twice.
+            events => inertia::scroll_with(async move || {
+                let events = matching(&filters).cursor_paginate(STEP).await?;
+                let described = Described::load(events.items(), &users).await?;
+
+                Ok::<_, laravel::Error>(events.map(|event| described.row(&event)))
             }),
-            people => users.iter().map(|person| json!({ "id": person.id, "name": person.name })).collect::<Vec<_>>(),
+            total,
+            filters => shown_filters,
+            people,
         },
     ))
 }
@@ -136,16 +139,10 @@ pub(crate) fn matching(filters: &Filters) -> laravel::db::Builder<AuditEvent> {
             query.filter(AuditEvent::actor_id.eq(actor))
         })
         .when_some(since, |query, since| query.filter(AuditEvent::created_at.ge(since)))
-        .when(!q.is_empty(), |query| {
-            query.filter(
-                col("metadata->label").contains(q)
-                    | col("metadata->title").contains(q)
-                    | col("metadata->folder").contains(q)
-                    | col("metadata->email").contains(q)
-                    | col("metadata->name").contains(q),
-            )
-        })
+        // The label, title, folder, email and name the event recorded, kept in one indexed column.
+        .when(!q.is_empty(), |query| query.filter(col("search_text").contains(q)))
         .latest(AuditEvent::created_at)
+        .order_by(AuditEvent::id.desc())
 }
 
 /// What an event did and to what, in words, with a link to it when it still exists.
@@ -158,18 +155,23 @@ pub(crate) struct Described {
 
 impl Described {
     pub(crate) async fn load(events: &[AuditEvent], users: &[User]) -> laravel::Result<Self> {
+        // Each id once: many events point at the same page, and every id is one bound parameter.
         let page_ids: Vec<Uuid> = events
             .iter()
             .filter_map(|event| match event.subject_type.as_str() {
                 "page" => event.subject_id.parse().ok(),
                 _ => event.metadata.get("page_id")?.as_str()?.parse().ok(),
             })
+            .collect::<HashSet<_>>()
+            .into_iter()
             .collect();
         let ids_of = |subject_type: &str| -> Vec<Uuid> {
             events
                 .iter()
                 .filter(|event| event.subject_type == subject_type)
                 .filter_map(|event| event.subject_id.parse().ok())
+                .collect::<HashSet<_>>()
+                .into_iter()
                 .collect()
         };
         let folder_ids = ids_of("folder");
@@ -331,7 +333,16 @@ impl Described {
                 format!("Was {}", text("renamed_from")),
             ),
             FolderMoved => ("Moved folder".into(), text("folder"), folder_href, from_to),
-            FolderDeleted => ("Deleted folder".into(), text("folder"), None, String::new()),
+            FolderDeleted => (
+                "Deleted folder".into(),
+                text("folder"),
+                None,
+                match number("erased_pages") {
+                    Some(1) => "Erased 1 page from the trash".into(),
+                    Some(erased) if erased > 1 => format!("Erased {erased} pages from the trash"),
+                    _ => String::new(),
+                },
+            ),
             TemplateCreated => ("Created template".into(), text("name"), template_href, String::new()),
             TemplateUpdated => ("Updated template".into(), text("name"), template_href, String::new()),
             TemplateDeleted => ("Deleted template".into(), text("name"), None, String::new()),

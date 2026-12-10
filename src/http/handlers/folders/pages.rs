@@ -1,16 +1,18 @@
 use std::collections::HashMap;
 
+use laravel::db;
 use laravel::head::{self, Head};
 use laravel::http::StatusCode;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 
 use crate::actions::pages::{self, PageError, UNTITLED};
 use crate::http::handlers::folders;
 use crate::http::handlers::pages::secrets::shown;
-use crate::models::{Folder, Page, PagePolicy, PageRevision, Secret, SecretVersion, Star, Template, User};
+use crate::models::{Folder, Page, PagePolicy, PageRevision, Secret, Star, Template, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -63,16 +65,18 @@ pub async fn show(user: Authenticated<User>, page: Page) -> laravel::Result<iner
         .filter(PageRevision::page_id.eq(page.id))
         .count()
         .await?;
-    let ids: Vec<_> = secrets.iter().map(|secret| secret.id).collect();
-    let mut value_counts: HashMap<String, u64> = HashMap::new();
-
-    for version in SecretVersion::query()
-        .filter(SecretVersion::secret_id.is_in(&ids))
-        .get()
-        .await?
-    {
-        *value_counts.entry(version.secret_id.to_string()).or_default() += 1;
-    }
+    let page_id = page.id;
+    // Counted in SQL: loading the versions would decrypt every value the secrets ever held.
+    let value_counts: HashMap<Uuid, i64> = db::query!(
+        "SELECT secret_id, count(*) AS total FROM secret_versions \
+         WHERE secret_id IN (SELECT id FROM secrets WHERE page_id = {page_id} AND deleted_at IS NULL) \
+         GROUP BY secret_id"
+    )
+    .select_as::<ValueCount>()
+    .await?
+    .into_iter()
+    .map(|count| (count.secret_id, count.total))
+    .collect();
 
     let star = Star::query()
         .filter(Star::user_id.eq(user.id))
@@ -105,6 +109,12 @@ pub async fn show(user: Authenticated<User>, page: Page) -> laravel::Result<iner
             templates => if can_update { templates().await? } else { Vec::new() },
         },
     ))
+}
+
+#[derive(db::FromRow)]
+struct ValueCount {
+    secret_id: Uuid,
+    total: i64,
 }
 
 /// The editor saves here. It answers in JSON so the page never reloads under the cursor.
