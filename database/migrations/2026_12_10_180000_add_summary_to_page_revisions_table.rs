@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, Transaction};
 use laravel::str::Uuid;
 
 use crate::actions::pages::summarize;
@@ -8,7 +8,7 @@ use crate::models::PageRevision;
 
 /// The history list showed each save's summary by comparing every version's text on every visit.
 /// Each save now stores its own, so the existing ones are worked out once here.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("page_revisions", |table| {
             table.text("summary").default("");

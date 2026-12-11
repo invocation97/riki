@@ -108,6 +108,8 @@ server {
 
 Keep `TRUSTED_PROXIES=*` in `.env`, so the audit log and the login rate limits see each visitor's address instead of the proxy's. That's safe while the app is only reachable through your proxy. If the app is reachable some other way, list your proxy's addresses or networks instead, such as `TRUSTED_PROXIES=10.0.0.0/8`.
 
+Riki closes a connection that sits idle for 75 seconds. If your proxy keeps idle connections to Riki open longer, as Traefik does by default (90 seconds), it can reuse one Riki already closed and answer with a `502`. Lower the proxy's upstream idle timeout below 75 seconds, or raise Riki's with `SERVER_IDLE_TIMEOUT` in `.env` (in seconds) above the proxy's. The nginx example above opens a new connection for each request, so it isn't affected.
+
 ## Configuration
 
 Riki reads its settings from the environment. With Docker Compose, they live in `deploy/.env`. After changing them, run `docker compose up -d` again (with `--profile https` if you use it) to restart the containers with the new settings.

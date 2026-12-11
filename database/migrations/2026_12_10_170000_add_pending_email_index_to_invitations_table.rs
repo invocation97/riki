@@ -1,7 +1,7 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Only the newest invitation to an address may work, even when two admins invite it at once.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "DELETE FROM invitations AS older USING invitations AS newer \
          WHERE older.accepted_at IS NULL AND newer.accepted_at IS NULL \

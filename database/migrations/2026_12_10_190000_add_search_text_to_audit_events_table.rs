@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Searching the audit log matched five metadata keys with ILIKE across every row: seconds at a
 /// million events. One stored column with a trigram index answers the same search from the index.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query("CREATE EXTENSION IF NOT EXISTS pg_trgm").statement().await?;
 
     tx.query(

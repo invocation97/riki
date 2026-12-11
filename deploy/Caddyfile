@@ -1,4 +1,10 @@
 {$RIKI_DOMAIN} {
 	encode zstd gzip
-	reverse_proxy app:8000
+	reverse_proxy app:8000 {
+		# Riki closes connections idle for 75 seconds. Caddy keeps them for 2 minutes by default
+		# and would sometimes reuse one Riki already closed, answering with a 502.
+		transport http {
+			keepalive 60s
+		}
+	}
 }

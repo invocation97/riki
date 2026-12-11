@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Indexes for lookups that otherwise scan whole tables once the audit log and visits grow: someone's
 /// latest activity (Team, Home), events of one kind (the audit log's tabs), and the visits and stars
 /// erased along with a page when the trash is emptied.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("audit_events", |table| {
             table.drop_index("audit_events_actor_id_index");

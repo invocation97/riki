@@ -1,10 +1,10 @@
-use laravel::db::{self, AnyTransaction, Json, values};
+use laravel::db::{self, Transaction, Json, values};
 use laravel::str;
 
 use crate::actions::secrets;
 use crate::models::Page;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("page_revisions", |table| {
             table.uuid("id").primary();
