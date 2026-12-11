@@ -9,7 +9,7 @@ import { ShellProvider } from './commands';
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: '#F53003',
+        color: 'var(--color-text-primary)',
     },
     withApp: (app) => (
         <ThemedApp>

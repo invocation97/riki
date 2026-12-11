@@ -10,7 +10,6 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Kbd } from '@astryxdesign/core/Kbd';
 import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
-import { NavIcon } from '@astryxdesign/core/NavIcon';
 import {
     SideNav,
     SideNavCollapseButton,
@@ -23,7 +22,6 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
     ArrowRightStartOnRectangleIcon,
-    BookOpenIcon,
     ClipboardDocumentListIcon,
     CommandLineIcon,
     DocumentDuplicateIcon,
@@ -50,6 +48,7 @@ import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react
 import { useColorMode } from '../colorMode';
 import { type Command, useShellState } from '../commands';
 import CommandMenu from '../components/CommandMenu';
+import { RikiMark } from '../components/Logo';
 import NewFolderDialog from '../components/NewFolderDialog';
 import NewPageDialog from '../components/NewPageDialog';
 import Shortcut from '../components/Shortcut';
@@ -246,7 +245,7 @@ export default function AppLayout({
                         <SideNavHeading
                             heading={name}
                             headingHref="/"
-                            icon={<NavIcon icon={<Icon icon={BookOpenIcon} size="sm" />} />}
+                            icon={<Icon icon={RikiMark} size="lg" />}
                             headerEndContent={<SideNavCollapseButton />}
                         />
                     }

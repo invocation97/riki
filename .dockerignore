@@ -1,0 +1,20 @@
+# Build outputs and dependencies are rebuilt inside the image.
+/target
+/node_modules
+/public/build
+/public/hot
+/bootstrap/ssr
+/storage/logs/*.log
+
+# Local settings and secrets never belong in an image.
+.env
+.env.*
+!.env.example
+/.cargo/config.local.toml
+
+.git
+.github
+.claude
+.agents
+.DS_Store
+/deploy

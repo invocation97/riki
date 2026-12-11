@@ -1,4 +1,5 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::head::{Head, Icon, ImageType, Media};
 use laravel::http::middleware::TrimStrings;
 use laravel::validation::PasswordRule;
 use laravel::{Application, inertia, model};
@@ -39,6 +40,20 @@ pub fn configure() -> ApplicationBuilder {
                 "value",
                 "body",
             ]));
+        })
+        .with_head(|head, _| {
+            // A team's private workspace: nothing in it belongs in a search engine.
+            head.defaults(
+                Head::new()
+                    .description("Your team's documentation and secrets, on your own server.")
+                    .hidden_from_robots()
+                    .theme_color_for(Media::Light, "#f1f1f1")
+                    .theme_color_for(Media::Dark, "#1b1b1b")
+                    .icon(Icon::new("/favicon.ico").sizes("32x32"))
+                    .icon(Icon::new("/favicon.svg").mime(ImageType::Svg))
+                    .apple_touch_icon(Icon::new("/apple-touch-icon.png"))
+                    .manifest("/site.webmanifest"),
+            );
         })
         .with_services(|app| {
             app.instance(PasswordRule::min(12));

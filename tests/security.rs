@@ -25,3 +25,14 @@ async fn pages_only_run_scripts_carrying_their_nonce(app: Application) {
 async fn the_starter_api_is_gone(app: Application) {
     app.get("/api/version").await.assert_not_found();
 }
+
+#[laravel::test]
+async fn pages_stay_out_of_search_engines_and_carry_the_app_icons(app: Application) {
+    app.get("/setup")
+        .await
+        .assert_head()
+        .meta("robots", "noindex, nofollow")
+        .link("icon", "/favicon.svg")
+        .link("apple-touch-icon", "/apple-touch-icon.png")
+        .link("manifest", "/site.webmanifest");
+}

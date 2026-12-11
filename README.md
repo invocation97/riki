@@ -1,4 +1,9 @@
-# Riki
+<h1>
+    <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/riki-logo-paper.svg">
+        <img src="docs/images/riki-logo-ink.svg" alt="Riki" height="56">
+    </picture>
+</h1>
 
 Riki is a self-hosted, open-source wiki for your team's secrets. Organize credentials, API keys, and runbooks into nested folders of Markdown pages, keep every secret encrypted at rest, and control who can see what with role-based access.
 
@@ -13,7 +18,7 @@ Your team runs it on its own infrastructure, so your secrets never leave servers
 - **Mandatory two-factor authentication.** Every account must set up an authenticator app (TOTP) before it can see anything. Codes can't be reused, and single-use recovery codes cover a lost phone.
 - **Role-based access.** Administrators manage users and invitations. Everyone else gets `reader`, `editor`, or `manager` access to folders, and access carries down to everything inside them.
 - **Nested folders and Markdown pages.** Organize secrets the way your team thinks about its systems, with secrets embedded right in the documentation that explains them. Type `/` in a page to add a secret, a checklist, a table, or a template.
-- **Built for self-hosting.** A single binary plus PostgreSQL, with no external services required.
+- **Built for self-hosting.** A single binary plus PostgreSQL, with no external services required. A Docker Compose setup with automatic HTTPS gets it running in minutes.
 
 ## Security model
 
@@ -32,7 +37,20 @@ Other protections:
 - Browser history is encrypted, so the back button can't show pages after you log out.
 - New accounts join by invitation only. The first administrator is created through a one-time setup page that disappears once any user exists.
 
-## Getting started
+## Self-hosting
+
+Run Riki on your own server with Docker Compose:
+
+```shell
+git clone https://github.com/wearepresta/riki.git
+cd riki/deploy
+cp .env.example .env    # then set APP_KEY, APP_URL, RIKI_DOMAIN and DB_PASSWORD
+docker compose --profile https up -d
+```
+
+[`docs/self-hosting.md`](docs/self-hosting.md) walks through each step, plus backups, upgrades, using your own reverse proxy, and running without Docker.
+
+## Development
 
 Riki is built with [Laravel for Rust](https://laravel.com/rust/docs) and an Inertia, React, and TypeScript frontend.
 
@@ -90,7 +108,9 @@ npm run check                 # Frontend lint and formatting
 | `database/migrations/` | Database migrations |
 | `resources/js/pages/` | React pages |
 | `tests/` | Feature and model tests |
+| `deploy/` | The Docker Compose setup for self-hosting |
 | `docs/plan.md` | The architecture plan |
+| `docs/self-hosting.md` | The self-hosting guide |
 
 ## Roadmap
 
@@ -109,7 +129,7 @@ npm run check                 # Frontend lint and formatting
 - [x] Moving folders and pages
 - [x] Page history with every save, earlier secret values, and a 30-day trash for deleted pages
 - [ ] Passkeys (WebAuthn)
-- [ ] Production Docker image and self-hosting guide
+- [x] Production Docker image and self-hosting guide
 - [ ] Key rotation command
 
 See [`docs/plan.md`](docs/plan.md) for the full design.
