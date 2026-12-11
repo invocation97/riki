@@ -217,9 +217,19 @@ pub async fn delete(folder: Folder, erase_trash: bool) -> laravel::Result<u64> {
     // Subfolders and live pages hold on to their folder, so the database refuses while anything is
     // left, even something added after the page was loaded.
     match deleted {
-        Err(error) if db::is_foreign_key_violation(&error) => Err(TreeError::NotEmpty.into()),
+        Err(error) if still_referenced(&error) => Err(TreeError::NotEmpty.into()),
         deleted => deleted,
     }
+}
+
+/// Whether the database refused a delete because rows still point at the row. PostgreSQL 18 reports
+/// a `RESTRICT` foreign key with its own code, `restrict_violation`.
+fn still_referenced(error: &laravel::Error) -> bool {
+    db::is_foreign_key_violation(error)
+        || matches!(
+            error.downcast_ref::<db::sqlx::Error>(),
+            Some(db::sqlx::Error::Database(error)) if error.code().as_deref() == Some("23001")
+        )
 }
 
 /// Where a folder goes under `parent`: its depth and the path of ids above it.

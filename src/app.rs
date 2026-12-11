@@ -1,3 +1,5 @@
+use laravel::config::app::App;
+use laravel::crypt::{Encrypter, KeyError};
 use laravel::foundation::ApplicationBuilder;
 use laravel::head::{Head, Icon, ImageType, Media};
 use laravel::http::middleware::TrimStrings;
@@ -61,6 +63,34 @@ pub fn configure() -> ApplicationBuilder {
         .with_errors(|errors, _| {
             errors.dont_flash(["code", "recovery_code", "value"]);
         })
+        .booted(|app| async move {
+            // A bad key fails every request while the health check passes, so refuse to serve
+            // with one. Other commands skip this, as `key:generate` is how it gets fixed.
+            if serving() {
+                check_key(app.config().section::<App>())?;
+            }
+            Ok::<_, laravel::Error>(())
+        })
+}
+
+fn check_key(app: &App) -> std::io::Result<()> {
+    let problem = match Encrypter::from_config(app) {
+        Ok(_) => return Ok(()),
+        Err(error @ KeyError::InvalidPreviousKey { .. }) => return Err(std::io::Error::other(error)),
+        Err(KeyError::Missing) => "APP_KEY isn't set",
+        Err(_) => "APP_KEY isn't a valid key",
+    };
+
+    Err(std::io::Error::other(format!(
+        "{problem}. Generate one with `riki key:generate --show`, and set APP_KEY to the whole line it prints, including `base64:`."
+    )))
+}
+
+fn serving() -> bool {
+    std::env::args()
+        .skip(1)
+        .find(|argument| !argument.starts_with('-'))
+        .is_none_or(|command| command == "serve")
 }
 
 pub fn create() -> Application {

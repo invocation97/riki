@@ -28,7 +28,7 @@ The [`deploy/`](../deploy) folder holds a Compose file that runs four containers
 
 | Service | Runs |
 | --- | --- |
-| `db` | PostgreSQL 17, with its data in the `db` volume |
+| `db` | PostgreSQL 18, with its data in the `db` volume |
 | `app` | The web server. It runs any pending migrations before it starts. |
 | `worker` | The queue worker, which sends invitation emails |
 | `scheduler` | The scheduler, which empties pages from the trash after 30 days |
@@ -51,11 +51,11 @@ Generate the application key:
 docker compose run --rm --no-deps app riki key:generate --show
 ```
 
-Then set these in `.env`:
+It prints a line starting with `base64:`. Then set these in `.env`:
 
 | Setting | Value |
 | --- | --- |
-| `APP_KEY` | The key you just generated |
+| `APP_KEY` | The whole line you just generated, including `base64:` |
 | `APP_URL` | The address people will open, such as `https://riki.example.com` |
 | `RIKI_DOMAIN` | The same domain without `https://`, for Caddy's certificate |
 | `DB_PASSWORD` | A long random password, such as the output of `openssl rand -hex 24` |
@@ -239,6 +239,8 @@ For the scheduler, add a cron entry for the `riki` user:
 Enable both services with `systemctl enable --now riki riki-worker`, and restart them after each upgrade.
 
 ## Troubleshooting
+
+**Riki won't start, and the log says `APP_KEY isn't a valid key`.** The key has to be the whole line `riki key:generate --show` prints, starting with `base64:`. A random string from elsewhere, such as `openssl rand`, won't work. If Riki has already stored secrets, put back the key it had: a new key can't read them.
 
 **Logging in loops back to the login page.** `APP_URL` starts with `https://` but you opened Riki over plain HTTP, so the browser dropped the secure session cookie. Open the `https://` address, or check that your proxy passes `X-Forwarded-Proto`.
 
