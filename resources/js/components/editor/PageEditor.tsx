@@ -16,6 +16,7 @@ import { type RefObject, useCallback, useMemo, useState } from 'react';
 
 import { send } from './api';
 import { $currentBlock, $isBlank, $nodesFromMarkdown, $placeBlocks } from './blocks';
+import MarkdownPastePlugin from './MarkdownPastePlugin';
 import SecretDialog, { type SecretAnswer, type SecretRequest } from './SecretDialog';
 import SecretHistoryDialog from './SecretHistoryDialog';
 import { type SecretKind, SecretsContext, type SecretsContextValue, type ShownSecret } from './SecretsContext';
@@ -167,6 +168,8 @@ export default function PageEditor({
         [canUpdate, isTemplate, blockAt, editorRef, stored, valueCounts, pageId],
     );
 
+    const isOwnSecret = useCallback((id: string) => stored.has(id), [stored]);
+
     const saveSecret = async ({ kind, label, value }: SecretAnswer) => {
         if (secretTask === null) {
             return;
@@ -285,11 +288,14 @@ export default function PageEditor({
                     xstyle={styles.document}
                     plugins={
                         canUpdate && (
-                            <SlashMenuPlugin
-                                onSecret={openSecretDialog}
-                                onTemplate={templates.length > 0 ? setTemplateTarget : undefined}
-                                isTemplate={isTemplate}
-                            />
+                            <>
+                                <SlashMenuPlugin
+                                    onSecret={openSecretDialog}
+                                    onTemplate={templates.length > 0 ? setTemplateTarget : undefined}
+                                    isTemplate={isTemplate}
+                                />
+                                <MarkdownPastePlugin isOwnSecret={isOwnSecret} />
+                            </>
                         )
                     }
                     onChange={(state) => {
