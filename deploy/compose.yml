@@ -8,7 +8,7 @@
 name: riki-server
 
 x-riki: &riki
-    image: ${RIKI_IMAGE:-ghcr.io/wearepresta/riki:latest}
+    image: ${RIKI_IMAGE:-ghcr.io/invocation97/riki:latest}
     build: ..
     restart: unless-stopped
     env_file: .env

@@ -42,7 +42,7 @@ Other protections:
 Run Riki on your own server with Docker Compose:
 
 ```shell
-git clone https://github.com/wearepresta/riki.git
+git clone https://github.com/invocation97/riki.git
 cd riki/deploy
 cp .env.example .env    # then set APP_KEY, APP_URL, RIKI_DOMAIN and DB_PASSWORD
 docker compose --profile https up -d
@@ -50,7 +50,7 @@ docker compose --profile https up -d
 
 [`docs/self-hosting.md`](docs/self-hosting.md) walks through each step, plus backups, upgrades, using your own reverse proxy, and running without Docker.
 
-Each release is published as a Docker image for amd64 and arm64 at [`ghcr.io/wearepresta/riki`](https://github.com/wearepresta/riki/pkgs/container/riki).
+Each release is published as a Docker image for amd64 and arm64 at [`ghcr.io/invocation97/riki`](https://github.com/invocation97/riki/pkgs/container/riki).
 
 ## Development
 
@@ -72,7 +72,7 @@ Riki is built with [Laravel for Rust](https://laravel.com/rust/docs) and an Iner
 ### Running locally
 
 ```shell
-git clone https://github.com/wearepresta/riki.git
+git clone https://github.com/invocation97/riki.git
 cd riki
 
 cp .env.example .env

@@ -2,7 +2,7 @@
 
 Bug reports, fixes and improvements are welcome.
 
-- **Found a bug?** [Open an issue](https://github.com/wearepresta/riki/issues/new/choose) with the steps to reproduce it. Remove any real secrets from logs and screenshots first.
+- **Found a bug?** [Open an issue](https://github.com/invocation97/riki/issues/new/choose) with the steps to reproduce it. Remove any real secrets from logs and screenshots first.
 - **Found a vulnerability?** Report it privately. See [`SECURITY.md`](SECURITY.md).
 - **Planning a larger change?** Open an issue first, so we can agree on the approach before you write it.
 

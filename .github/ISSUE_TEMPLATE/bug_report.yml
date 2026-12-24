@@ -4,7 +4,7 @@ labels: [bug]
 body:
     - type: markdown
       attributes:
-          value: Issues are public. Remove real secrets, `APP_KEY`, and invitation links from anything you paste. Report vulnerabilities [privately](https://github.com/wearepresta/riki/security/advisories/new) instead.
+          value: Issues are public. Remove real secrets, `APP_KEY`, and invitation links from anything you paste. Report vulnerabilities [privately](https://github.com/invocation97/riki/security/advisories/new) instead.
     - type: textarea
       id: what-happened
       attributes:
