@@ -19,6 +19,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && cp target/release/riki /usr/local/bin/riki
 
 FROM debian:trixie-slim
+LABEL org.opencontainers.image.title="Riki" \
+      org.opencontainers.image.description="A self-hosted wiki for your team's secrets" \
+      org.opencontainers.image.source="https://github.com/wearepresta/riki" \
+      org.opencontainers.image.licenses="MIT"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \

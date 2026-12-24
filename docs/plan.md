@@ -2,6 +2,9 @@
 
 Riki is a self-hostable, open-source wiki for team secrets: nested folders of Markdown pages, with encrypted secrets embedded in those pages and role-based access to them.
 
+> [!NOTE]
+> This is the original design, kept for the reasoning behind it. Riki has since moved past it: two-factor authentication, version history, the trash, and search are all built, and the editor uses Lexical. The [README](../README.md) describes what exists today.
+
 This document is the plan for v1. It was written against the bundled `laravel-rust` 0.2.0 docs (find them with `.agents/skills/writing-laravel-rust-apps/scripts/docs-path.sh`). Code blocks are untested sketches of shape, not finished code. Items marked **verify** are assumptions the docs did not confirm.
 
 ## Goals

@@ -3,6 +3,9 @@ name = "riki"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
+description = "A self-hosted wiki for your team's secrets"
+license = "MIT"
+repository = "https://github.com/wearepresta/riki"
 publish = false
 
 # Keep `app` as the library name when renaming the package.
