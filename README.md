@@ -50,6 +50,8 @@ docker compose --profile https up -d
 
 [`docs/self-hosting.md`](docs/self-hosting.md) walks through each step, plus backups, upgrades, using your own reverse proxy, and running without Docker.
 
+Each release is published as a Docker image for amd64 and arm64 at [`ghcr.io/wearepresta/riki`](https://github.com/wearepresta/riki/pkgs/container/riki).
+
 ## Development
 
 Riki is built with [Laravel for Rust](https://laravel.com/rust/docs) and an Inertia, React, and TypeScript frontend.
@@ -109,7 +111,7 @@ npm run check                 # Frontend lint and formatting
 | `resources/js/pages/` | React pages |
 | `tests/` | Feature and model tests |
 | `deploy/` | The Docker Compose setup for self-hosting |
-| `docs/plan.md` | The architecture plan |
+| `docs/plan.md` | The original architecture plan |
 | `docs/self-hosting.md` | The self-hosting guide |
 
 ## Roadmap
@@ -132,7 +134,13 @@ npm run check                 # Frontend lint and formatting
 - [x] Production Docker image and self-hosting guide
 - [ ] Key rotation command
 
-See [`docs/plan.md`](docs/plan.md) for the full design.
+See [`docs/plan.md`](docs/plan.md) for the original design.
+
+## Contributing
+
+Bug reports and pull requests are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) explains how to propose a change.
+
+Found a vulnerability? Please report it privately, as [`SECURITY.md`](SECURITY.md) describes, rather than in a public issue.
 
 ## License
 
