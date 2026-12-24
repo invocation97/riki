@@ -31,7 +31,7 @@ pub const ACCESS_REMOVED: &str = "Your access to Riki was removed. Ask an admin 
 
 pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let limit = Limit::per_minute(5);
-    let key = format!("login:{}|{}", login.email, login.request().ip());
+    let key = format!("login:{}|{}", login.email, login.request().ip_network());
 
     // Counted before checking, so a burst of parallel guesses can't all slip in under the limit.
     rate_limit::attempt(&key, limit).await??;

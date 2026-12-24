@@ -15,16 +15,15 @@
         "check:fix": "vp check --fix"
     },
     "dependencies": {
-        "@astryxdesign/cli": "^0.7.21",
-        "@astryxdesign/core": "^0.7.21",
-        "@astryxdesign/richtext": "^0.7.21",
-        "@astryxdesign/theme-neutral": "^0.7.21",
+        "@astryxdesign/cli": "^0.7.34",
+        "@astryxdesign/core": "^0.7.34",
+        "@astryxdesign/richtext": "^0.7.34",
+        "@astryxdesign/theme-neutral": "^0.7.34",
         "@heroicons/react": "^2.2.0",
         "@inertiajs/react": "^3.8.0",
         "@inertiajs/vite": "^3.8.0",
         "@lexical/code": "^0.52.0",
         "@lexical/extension": "^0.52.0",
-        "@lexical/headless": "^0.52.0",
         "@lexical/html": "^0.52.0",
         "@lexical/link": "^0.52.0",
         "@lexical/list": "^0.52.0",
@@ -42,18 +41,21 @@
         "lexical": "^0.52.0",
         "react": "^19.3.0",
         "react-dom": "^19.3.0",
-        "typescript": "^5.9.3",
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+        "typescript": "^7.1.2",
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
     },
     "devDependencies": {
         "@types/node": "^22.13.5",
         "concurrently": "^10.0.6",
         "laravel-vite-plugin": "^3.2.0",
         "nodemon": "3.1.11",
-        "vite-plus": "1.8.0"
+        "vite-plus": "1.12.0"
     },
     "overrides": {
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+        "linkedom": {
+            "htmlparser2": "^12.0.0"
+        },
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
     },
     "engines": {
         "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
