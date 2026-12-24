@@ -38,7 +38,7 @@ With the `https` profile, a fifth container runs [Caddy](https://caddyserver.com
 ### 1. Get the deploy files
 
 ```shell
-git clone https://github.com/wearepresta/riki.git
+git clone https://github.com/invocation97/riki.git
 cd riki/deploy
 cp .env.example .env
 ```
@@ -127,7 +127,7 @@ Riki reads its settings from the environment. With Docker Compose, they live in 
 | `RESEND_API_KEY` | Your Resend API key, with `MAIL_MAILER=resend` | |
 | `MAIL_LOGO_URL` | The logo at the top of emails | none, so the name shows |
 | `LOG_LEVEL` | `error`, `warn`, `info` or `debug` | `info` |
-| `RIKI_IMAGE` | The image Compose runs, to pin a version | `ghcr.io/wearepresta/riki:latest` |
+| `RIKI_IMAGE` | The image Compose runs, to pin a version | `ghcr.io/invocation97/riki:latest` |
 | `RIKI_PORT` | Where the app listens on the server | `127.0.0.1:8000` |
 | `RIKI_DOMAIN` | The domain Caddy gets a certificate for | |
 
@@ -177,7 +177,7 @@ docker compose --profile https pull
 docker compose --profile https up -d
 ```
 
-The app container runs the new version's migrations before it starts serving. To choose when you upgrade, pin a version in `.env`, such as `RIKI_IMAGE=ghcr.io/wearepresta/riki:0.2`, and change it when you're ready.
+The app container runs the new version's migrations before it starts serving. To choose when you upgrade, pin a version in `.env`, such as `RIKI_IMAGE=ghcr.io/invocation97/riki:0.2`, and change it when you're ready.
 
 ## Running without Docker
 

@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 FROM debian:trixie-slim
 LABEL org.opencontainers.image.title="Riki" \
       org.opencontainers.image.description="A self-hosted wiki for your team's secrets" \
-      org.opencontainers.image.source="https://github.com/wearepresta/riki" \
+      org.opencontainers.image.source="https://github.com/invocation97/riki" \
       org.opencontainers.image.licenses="MIT"
 
 RUN apt-get update \

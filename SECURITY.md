@@ -4,7 +4,7 @@ Riki stores other people's secrets, so security reports come first.
 
 ## Reporting a vulnerability
 
-Please don't open a public issue. [Report it privately on GitHub](https://github.com/wearepresta/riki/security/advisories/new) instead, and include:
+Please don't open a public issue. [Report it privately on GitHub](https://github.com/invocation97/riki/security/advisories/new) instead, and include:
 
 - what an attacker can do, and what access they need first
 - the steps to reproduce it
